@@ -24,7 +24,8 @@
 一个用 C++20 实现的独立 C++ 预处理器，提供两个独立前端：
 
 - `cruciblecpp-preprocessor.exe`：CLI，适合脚本、构建系统和编辑器集成
-- `cruciblecpp-gui.exe`：原生 Windows GUI，适合日常交互式使用
+- `cruciblecpp-gui.exe`：原生 Windows GUI，适合日常交互式使用；启动时需要管理员权限（UAC）
+- CLI 需要提权时使用：`cruciblecpp-preprocessor.exe elevate` 或 `--elevate`
 
 两个前端共用同一套 `cpp_preproc` 核心，输出和诊断语义一致。兼容矩阵锁定为：
 
@@ -103,6 +104,8 @@ HKEY_CURRENT_USER\Software\CrucibleCpp\Settings
 两份存储都带有递增的版本号，读取时采用较新的一份；任一侧写入失败都不会让旧设置复活。
 
 设置窗口提供“重置本地缓存”，点击后二次确认，确认后清空上述两份存储并退出。重置先写入 `reset.pending` 标记，再执行删除；即使中途崩溃或个别文件被占用，下次启动也会继续完成清理。清空后下次启动重新展示用户协议并使用默认设置。
+
+GUI 已通过 manifest 固定为管理员权限启动。CLI 默认普通权限，只有显式执行 `elevate` / `--elevate` 才重新以管理员身份启动。
 
 如果启动时提示无法写入设置缓存，或重置提示权限不足，请先检查安全软件（如火绒、联想电脑管家等）是否拦截了本程序对 `%APPDATA%` 和 `HKEY_CURRENT_USER\Software\CrucibleCpp` 的访问，并把 `cruciblecpp-gui.exe` 加入信任列表。
 

@@ -76,6 +76,68 @@ std::vector<std::string> collectArguments(int argc, char** argv) {
     return result;
 }
 
+#ifdef _WIN32
+std::wstring wideFromUtf8(const std::string& text) {
+    if (text.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                         static_cast<int>(text.size()),
+                                         nullptr, 0);
+    if (size <= 0) return {};
+    std::wstring result(static_cast<std::size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                        result.data(), size);
+    return result;
+}
+
+std::wstring quoteWindowsArgument(const std::wstring& value) {
+    if (value.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+        return value;
+    }
+    std::wstring result = L"\"";
+    std::size_t backslashes = 0;
+    for (wchar_t ch : value) {
+        if (ch == L'\\') {
+            ++backslashes;
+        } else if (ch == L'"') {
+            result.append(backslashes * 2 + 1, L'\\');
+            result.push_back(L'"');
+            backslashes = 0;
+        } else {
+            result.append(backslashes, L'\\');
+            backslashes = 0;
+            result.push_back(ch);
+        }
+    }
+    result.append(backslashes * 2, L'\\');
+    result.push_back(L'"');
+    return result;
+}
+
+int relaunchElevated(const std::vector<std::string>& arguments) {
+    wchar_t module[MAX_PATH * 2]{};
+    if (GetModuleFileNameW(nullptr, module,
+                           static_cast<DWORD>(std::size(module))) == 0) {
+        std::cerr << "error: cannot determine executable path\n";
+        return 2;
+    }
+    std::wstring parameters;
+    for (std::size_t i = 1; i < arguments.size(); ++i) {
+        if (arguments[i] == "--elevate" || arguments[i] == "elevate") continue;
+        if (!parameters.empty()) parameters.push_back(L' ');
+        parameters += quoteWindowsArgument(wideFromUtf8(arguments[i]));
+    }
+    const HINSTANCE result = ShellExecuteW(
+        nullptr, L"runas", module, parameters.empty() ? nullptr : parameters.c_str(),
+        nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32) {
+        std::cerr << "error: elevation was cancelled or failed ("
+                  << reinterpret_cast<INT_PTR>(result) << ")\n";
+        return 2;
+    }
+    return 0;
+}
+#endif
+
 int daysUntilNewYear() {
     int yearValue = 0;
     unsigned monthValue = 0;
@@ -170,6 +232,7 @@ void printUsage(std::ostream& out) {
            "  --max-include-depth <n>      Include nesting limit (default: 200)\n"
            "  -v, --verbose                Print processing information\n"
            "  -newyear                     Print days until next January 1 and exit\n"
+           "  elevate, --elevate           Relaunch this command with administrator rights (UAC)\n"
            "  --help                       Show this help\n"
            "  --version                    Show version\n";
 }
@@ -221,6 +284,14 @@ int main(int argc, char** argv) {
     std::filesystem::path requestedGccPath;
     bool colorSpecified = false;
     const std::vector<std::string> arguments = collectArguments(argc, argv);
+
+#ifdef _WIN32
+    if ((arguments.size() > 1 && arguments[1] == "elevate") ||
+        std::find(arguments.begin() + 1, arguments.end(), "--elevate") !=
+            arguments.end()) {
+        return relaunchElevated(arguments);
+    }
+#endif
 
     // This is intentionally handled before all other arguments: when
     // -newyear is present, every other option/file is ignored.
