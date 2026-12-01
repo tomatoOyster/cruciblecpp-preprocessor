@@ -574,7 +574,7 @@ Announcement parseAnnouncement(const std::string& text) {
 
 std::string fetchAnnouncementText() {
     std::string result;
-    HINTERNET session = WinHttpOpen(L"CrucibleCpp/3.1.1",
+    HINTERNET session = WinHttpOpen(L"CrucibleCpp/3.1.2",
                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return result;
@@ -1890,7 +1890,7 @@ struct AppState {
         SelectObject(dc, subtitleFont);
         SetTextColor(dc, RGB(143, 211, 201));
         RECT subtitle{72, 44, client.right - 20, 66};
-        DrawTextW(dc, L"GCC 13 / 14 / 15  ·  Windows x64  ·  v3.1.1", -1,
+        DrawTextW(dc, L"GCC 13 / 14 / 15  ·  Windows x64  ·  v3.1.2", -1,
                   &subtitle, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
         auto drawPanel = [&](const RECT& rect) {
