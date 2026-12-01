@@ -782,7 +782,7 @@ struct AppState {
     int announcementFontSize = 13;
     int fullscreenAnnouncementFontSize = 20;
     int letterSpacing = 0;
-    int actionButtonGap = 6;
+    int actionButtonGap = 12;
     crucible::gui::SettingsStore settings;
 
     void createControls() {
@@ -1387,7 +1387,7 @@ struct AppState {
         fullscreenAnnouncementFontSize =
             std::clamp(settings.number(L"fullscreenAnnouncementFontSize", 20), 12, 34);
         letterSpacing = std::clamp(settings.number(L"letterSpacing", 0), 0, 4);
-        actionButtonGap = std::clamp(settings.number(L"actionButtonGap", 6), 0, 30);
+        actionButtonGap = std::clamp(settings.number(L"actionButtonGap", 12), 0, 30);
         for (const auto& def : themeColorDefs()) {
             *def.value = colorFromHex(settings.get(def.key), *def.value);
         }
