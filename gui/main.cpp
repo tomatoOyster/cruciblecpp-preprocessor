@@ -2351,7 +2351,7 @@ LRESULT CALLBACK AgreementProc(HWND window, UINT message, WPARAM wParam, LPARAM 
                                     reinterpret_cast<HMENU>(IDOK), state->app->instance,
                                     nullptr);
         SendMessageW(state->title, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->titleFont), TRUE);
+                     reinterpret_cast<WPARAM>(state->app->announcementTitleFont), TRUE);
         SendMessageW(state->edit, WM_SETFONT,
                      reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
         SendMessageW(state->note, WM_SETFONT,
@@ -2531,7 +2531,7 @@ LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wP
                                       reinterpret_cast<HMENU>(2001), state->app->instance,
                                       nullptr);
         SendMessageW(state->body, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+                     reinterpret_cast<WPARAM>(state->app->announcementBodyFont), TRUE);
         state->link = CreateWindowExW(0, L"BUTTON",
                                       state->app->announcementLinkText.c_str(),
                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
