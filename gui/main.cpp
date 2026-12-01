@@ -777,6 +777,7 @@ struct AppState {
     bool announcementVisible = false;
     int uiFontSize = 13;
     int codeFontSize = 15;
+    int announcementFontSize = 13;
     int letterSpacing = 0;
     crucible::gui::SettingsStore settings;
 
@@ -945,8 +946,8 @@ struct AppState {
         replaceFont(uiFont, uiFontSize, FW_NORMAL, L"Segoe UI");
         replaceFont(titleFont, uiFontSize + 15, FW_BOLD, L"Segoe UI");
         replaceFont(subtitleFont, std::max(10, uiFontSize - 1), FW_NORMAL, L"Segoe UI");
-        replaceFont(announcementTitleFont, uiFontSize + 3, FW_BOLD, L"Segoe UI");
-        replaceFont(announcementBodyFont, uiFontSize, FW_NORMAL, L"Segoe UI");
+        replaceFont(announcementTitleFont, announcementFontSize + 3, FW_BOLD, L"Segoe UI");
+        replaceFont(announcementBodyFont, announcementFontSize, FW_NORMAL, L"Segoe UI");
         replaceFont(announcementCloseFont, 36, FW_NORMAL, L"Segoe UI");
         if (codeFont) DeleteObject(codeFont);
         codeFont = CreateFontW(-codeFontSize, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -1374,6 +1375,7 @@ struct AppState {
         enableCompareGcc = settings.flag(L"enableCompareGcc", true);
         uiFontSize = std::clamp(settings.number(L"uiFontSize", 13), 10, 26);
         codeFontSize = std::clamp(settings.number(L"codeFontSize", 15), 10, 28);
+        announcementFontSize = std::clamp(settings.number(L"announcementFontSize", 13), 10, 30);
         letterSpacing = std::clamp(settings.number(L"letterSpacing", 0), 0, 4);
         for (const auto& def : themeColorDefs()) {
             *def.value = colorFromHex(settings.get(def.key), *def.value);
@@ -1418,6 +1420,7 @@ struct AppState {
         settings.set(L"enableCompareGcc", enableCompareGcc ? L"1" : L"0");
         settings.set(L"uiFontSize", std::to_wstring(uiFontSize));
         settings.set(L"codeFontSize", std::to_wstring(codeFontSize));
+        settings.set(L"announcementFontSize", std::to_wstring(announcementFontSize));
         settings.set(L"letterSpacing", std::to_wstring(letterSpacing));
         for (const auto& def : themeColorDefs()) {
             settings.set(def.key, colorToHex(*def.value));
@@ -2665,6 +2668,8 @@ struct SettingsState {
     HWND uiTrack = nullptr;
     HWND codeValue = nullptr;
     HWND codeTrack = nullptr;
+    HWND announcementValue = nullptr;
+    HWND announcementTrack = nullptr;
     HWND spacingValue = nullptr;
     HWND spacingTrack = nullptr;
     HWND wheel = nullptr;
@@ -2693,6 +2698,9 @@ void updateFontLabels(SettingsState* state) {
     swprintf_s(buffer, L"代码字体大小：%d px",
                static_cast<int>(SendMessageW(state->codeTrack, TBM_GETPOS, 0, 0)));
     SetWindowTextW(state->codeValue, buffer);
+    swprintf_s(buffer, L"公告字体大小：%d px",
+               static_cast<int>(SendMessageW(state->announcementTrack, TBM_GETPOS, 0, 0)));
+    SetWindowTextW(state->announcementValue, buffer);
     swprintf_s(buffer, L"字间距：%d px",
                static_cast<int>(SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0)));
     SetWindowTextW(state->spacingValue, buffer);
@@ -2700,7 +2708,7 @@ void updateFontLabels(SettingsState* state) {
 
 int settingsExpandedHeight(const SettingsState* state) {
     int height = 430;
-    if (state->fontOpen) height += 112;
+    if (state->fontOpen) height += 150;
     if (state->colorOpen) height += 320;
     return height;
 }
@@ -2717,9 +2725,11 @@ void layoutSettings(SettingsState* state, int width, int height) {
         MoveWindow(state->uiTrack, margin + 158, y - 6, width - 2 * margin - 158, 32, TRUE);
         MoveWindow(state->codeValue, margin, y + 40, 155, 22, TRUE);
         MoveWindow(state->codeTrack, margin + 158, y + 34, width - 2 * margin - 158, 32, TRUE);
-        MoveWindow(state->spacingValue, margin, y + 80, 155, 22, TRUE);
-        MoveWindow(state->spacingTrack, margin + 158, y + 74, width - 2 * margin - 158, 32, TRUE);
-        y += 112;
+        MoveWindow(state->announcementValue, margin, y + 80, 155, 22, TRUE);
+        MoveWindow(state->announcementTrack, margin + 158, y + 74, width - 2 * margin - 158, 32, TRUE);
+        MoveWindow(state->spacingValue, margin, y + 120, 155, 22, TRUE);
+        MoveWindow(state->spacingTrack, margin + 158, y + 114, width - 2 * margin - 158, 32, TRUE);
+        y += 150;
     }
     MoveWindow(state->colorHeader, margin, y, width - 2 * margin, 34, TRUE);
     y += row;
@@ -2926,6 +2936,8 @@ void commitSettings(SettingsState* state) {
         SendMessageW(state->uiTrack, TBM_GETPOS, 0, 0));
     state->app->codeFontSize = static_cast<int>(
         SendMessageW(state->codeTrack, TBM_GETPOS, 0, 0));
+    state->app->announcementFontSize = static_cast<int>(
+        SendMessageW(state->announcementTrack, TBM_GETPOS, 0, 0));
     state->app->letterSpacing = static_cast<int>(
         SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0));
     if (!state->app->colorSelection.empty()) applyPickerColor(state->app);
@@ -2988,12 +3000,20 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                           180, 234, 500, 32, window,
                                           reinterpret_cast<HMENU>(4004), state->app->instance,
                                           nullptr);
+        state->announcementValue = CreateWindowExW(0, L"STATIC", L"", labelStyle,
+                                                   22, 320, 160, 22, window, nullptr,
+                                                   state->app->instance, nullptr);
+        state->announcementTrack = CreateWindowExW(0, TRACKBAR_CLASSW, L"",
+                                                   WS_CHILD | WS_TABSTOP | TBS_HORZ | TBS_AUTOTICKS,
+                                                   180, 314, 500, 32, window,
+                                                   reinterpret_cast<HMENU>(4011), state->app->instance,
+                                                   nullptr);
         state->spacingValue = CreateWindowExW(0, L"STATIC", L"", labelStyle,
-                                              22, 280, 160, 22, window, nullptr,
+                                              22, 360, 160, 22, window, nullptr,
                                               state->app->instance, nullptr);
         state->spacingTrack = CreateWindowExW(0, TRACKBAR_CLASSW, L"",
                                               WS_CHILD | WS_TABSTOP | TBS_HORZ | TBS_AUTOTICKS,
-                                              180, 274, 500, 32, window,
+                                              180, 354, 500, 32, window,
                                               reinterpret_cast<HMENU>(4005), state->app->instance,
                                               nullptr);
         state->wheel = CreateWindowExW(WS_EX_CLIENTEDGE, L"CrucibleCppColorWheel", L"",
@@ -3035,7 +3055,8 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                         nullptr);
         for (HWND control : {title, state->announcement, state->compare, state->fontHeader,
                              state->colorHeader, state->uiValue, state->uiTrack,
-                             state->codeValue, state->codeTrack, state->spacingValue,
+                             state->codeValue, state->codeTrack, state->announcementValue,
+                             state->announcementTrack, state->spacingValue,
                              state->spacingTrack, state->colorMode, state->applyColor,
                              state->colorStatus, state->reset, state->fullscreen,
                              state->ok, state->cancel}) {
@@ -3048,13 +3069,16 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                      state->app->enableCompareGcc ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(state->uiTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 26));
         SendMessageW(state->codeTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 28));
+        SendMessageW(state->announcementTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 30));
         SendMessageW(state->spacingTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 4));
         SendMessageW(state->uiTrack, TBM_SETPOS, TRUE, state->app->uiFontSize);
         SendMessageW(state->codeTrack, TBM_SETPOS, TRUE, state->app->codeFontSize);
+        SendMessageW(state->announcementTrack, TBM_SETPOS, TRUE, state->app->announcementFontSize);
         SendMessageW(state->spacingTrack, TBM_SETPOS, TRUE, state->app->letterSpacing);
         updateFontLabels(state);
         ShowWindow(state->uiValue, SW_HIDE); ShowWindow(state->uiTrack, SW_HIDE);
         ShowWindow(state->codeValue, SW_HIDE); ShowWindow(state->codeTrack, SW_HIDE);
+        ShowWindow(state->announcementValue, SW_HIDE); ShowWindow(state->announcementTrack, SW_HIDE);
         ShowWindow(state->spacingValue, SW_HIDE); ShowWindow(state->spacingTrack, SW_HIDE);
         ShowWindow(state->wheel, SW_HIDE); ShowWindow(state->colorMode, SW_HIDE);
         ShowWindow(state->applyColor, SW_HIDE); ShowWindow(state->colorStatus, SW_HIDE);
@@ -3074,6 +3098,8 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
             SendMessageW(state->uiTrack, TBM_GETPOS, 0, 0));
         state->app->codeFontSize = static_cast<int>(
             SendMessageW(state->codeTrack, TBM_GETPOS, 0, 0));
+        state->app->announcementFontSize = static_cast<int>(
+            SendMessageW(state->announcementTrack, TBM_GETPOS, 0, 0));
         state->app->letterSpacing = static_cast<int>(
             SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0));
         // Do not touch the store on every scroll notification; the 400 ms
@@ -3111,13 +3137,17 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                 SendMessageW(state->uiTrack, TBM_GETPOS, 0, 0));
             const int codeSize = static_cast<int>(
                 SendMessageW(state->codeTrack, TBM_GETPOS, 0, 0));
+            const int announcementSize = static_cast<int>(
+                SendMessageW(state->announcementTrack, TBM_GETPOS, 0, 0));
             const int spacing = static_cast<int>(
                 SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0));
             if (uiSize != state->app->uiFontSize ||
                 codeSize != state->app->codeFontSize ||
+                announcementSize != state->app->announcementFontSize ||
                 spacing != state->app->letterSpacing) {
                 state->app->uiFontSize = uiSize;
                 state->app->codeFontSize = codeSize;
+                state->app->announcementFontSize = announcementSize;
                 state->app->letterSpacing = spacing;
                 state->fontDirty = true;
                 state->app->rebuildFonts();
@@ -3134,7 +3164,9 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
             state->fontOpen = !state->fontOpen;
             SetWindowTextW(state->fontHeader, state->fontOpen ? L"▼  字体与间距" : L"▶  字体与间距");
             for (HWND control : {state->uiValue, state->uiTrack, state->codeValue,
-                                 state->codeTrack, state->spacingValue, state->spacingTrack}) {
+                                 state->codeTrack, state->announcementValue,
+                                 state->announcementTrack, state->spacingValue,
+                                 state->spacingTrack}) {
                 ShowWindow(control, state->fontOpen ? SW_SHOW : SW_HIDE);
             }
             RECT work{};
