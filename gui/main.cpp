@@ -1,5 +1,6 @@
 #include "GccDiscovery.h"
 #include "Preprocessor.h"
+#include "SettingsStore.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <map>
 #include <cstring>
+#include <cwchar>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -229,11 +231,13 @@ GCC 路径、C++ 标准、PCH、行标记、注释等设置；
 Include 目录和宏定义；
 GUI 启动次数。
 
-启动次数当前只记录、不参与业务逻辑，写入：
+启动次数当前只记录、不参与业务逻辑，和设置一起写入：
 
-%APPDATA%\CrucibleCpp\launch-count.ini
+%APPDATA%\CrucibleCpp\settings.ini
 
-这些数据不会由本软件主动上传。你可以自行删除 %APPDATA%\CrucibleCpp 下的配置文件。
+并在 HKEY_CURRENT_USER\Software\CrucibleCpp\Settings 保存一份镜像。
+
+这些数据不会由本软件主动上传。你可以自行删除 %APPDATA%\CrucibleCpp 下的配置文件，或在设置中执行“重置本地缓存”。
 
 如果未来版本加入网络功能，开发者会通过协议更新或单独说明告知数据处理方式。
 
@@ -678,49 +682,6 @@ void syncPickerFromSelection(AppState* app);
 void applyPickerColor(AppState* app);
 LRESULT CALLBACK ColorOverlayProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 
-constexpr wchar_t kSettingsRegistryKey[] = L"Software\\CrucibleCpp\\Settings";
-constexpr wchar_t kResetRegistryKey[] = L"Software\\CrucibleCppReset";
-constexpr wchar_t kResetValue[] = L"Pending";
-
-bool requestResetMarker() {
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kResetRegistryKey, 0, nullptr, 0,
-                        KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
-        return false;
-    }
-    const DWORD enabled = 1;
-    const LONG result = RegSetValueExW(
-        key, kResetValue, 0, REG_DWORD,
-        reinterpret_cast<const BYTE*>(&enabled), sizeof(enabled));
-    RegCloseKey(key);
-    return result == ERROR_SUCCESS;
-}
-
-bool hasResetMarker() {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kResetRegistryKey, 0,
-                      KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
-        return false;
-    }
-    DWORD value = 0;
-    DWORD size = sizeof(value);
-    DWORD type = 0;
-    const LONG result = RegQueryValueExW(
-        key, kResetValue, nullptr, &type,
-        reinterpret_cast<BYTE*>(&value), &size);
-    RegCloseKey(key);
-    return result == ERROR_SUCCESS && type == REG_DWORD && value != 0;
-}
-
-void clearResetMarker() {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kResetRegistryKey, 0,
-                      KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
-        RegDeleteValueW(key, kResetValue);
-        RegCloseKey(key);
-    }
-}
-
 struct SettingsState;
 
 struct AppState {
@@ -784,7 +745,7 @@ struct AppState {
     bool agreementAccepted = false;
     bool alwaysShowAnnouncement = true;
     bool enableCompareGcc = true;
-    bool skipSaveOnExit = false;
+    bool settingsWritable = true;
     SettingsState* settingsState = nullptr;
     HWND colorOverlay = nullptr;
     bool colorPickMode = false;
@@ -817,8 +778,7 @@ struct AppState {
     int uiFontSize = 13;
     int codeFontSize = 15;
     int letterSpacing = 0;
-    mutable std::map<std::wstring, std::wstring> stateValues;
-    mutable bool stateLoaded = false;
+    crucible::gui::SettingsStore settings;
 
     void createControls() {
         const DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL;
@@ -1091,7 +1051,8 @@ struct AppState {
         announcementHeight = 0;
         ShowWindow(announcementBanner, SW_HIDE);
         if (!announcement.id.empty()) {
-            putIni(L"announcementLastSeen", utf8ToWide(announcement.id));
+            settings.set(L"announcementLastSeen", utf8ToWide(announcement.id));
+            settings.save();
         }
         layoutForWindow();
         InvalidateRect(window, nullptr, TRUE);
@@ -1152,8 +1113,7 @@ struct AppState {
             return;
         }
         if (!alwaysShowAnnouncement) {
-            std::wstring lastSeen = getIni(L"announcementLastSeen");
-            if (lastSeen.empty()) lastSeen = getIni(L"announcementDismissed");
+            const std::wstring lastSeen = settings.get(L"announcementLastSeen");
             if (!announcement.id.empty() && lastSeen == utf8ToWide(announcement.id)) {
                 return;
             }
@@ -1399,203 +1359,46 @@ struct AppState {
     void showSettings();
     void openAnnouncementFullscreen();
 
-    std::filesystem::path settingsPath() const {
-        wchar_t appData[MAX_PATH * 2]{};
-        const DWORD length = GetEnvironmentVariableW(L"APPDATA", appData,
-                                                     static_cast<DWORD>(std::size(appData)));
-        std::filesystem::path base = length > 0 ? std::filesystem::path(appData)
-                                                : std::filesystem::path(L".");
-        base /= L"CrucibleCpp";
-        std::error_code ec;
-        std::filesystem::create_directories(base, ec);
-        return base / L"settings.ini";
-    }
-
-    static std::wstring unescapeStateValue(const std::wstring& value) {
-        std::wstring result;
-        result.reserve(value.size());
-        for (std::size_t i = 0; i < value.size(); ++i) {
-            if (value[i] != L'\\' || i + 1 >= value.size()) {
-                result.push_back(value[i]);
-                continue;
-            }
-            const wchar_t next = value[++i];
-            if (next == L'n') result.push_back(L'\n');
-            else if (next == L'r') result.push_back(L'\r');
-            else if (next == L'\\') result.push_back(L'\\');
-            else {
-                result.push_back(L'\\');
-                result.push_back(next);
-            }
-        }
-        return result;
-    }
-
-    static std::wstring escapeStateValue(const std::wstring& value) {
-        std::wstring result;
-        result.reserve(value.size());
-        for (wchar_t ch : value) {
-            if (ch == L'\\') result += L"\\\\";
-            else if (ch == L'\n') result += L"\\n";
-            else if (ch == L'\r') result += L"\\r";
-            else result.push_back(ch);
-        }
-        return result;
-    }
-
-    void loadRegistryValues() const {
-        HKEY key = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsRegistryKey, 0,
-                          KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return;
-        DWORD index = 0;
-        wchar_t name[512]{};
-        wchar_t value[32768]{};
-        DWORD type = 0;
-        for (;;) {
-            DWORD nameLength = static_cast<DWORD>(std::size(name));
-            DWORD valueLength = static_cast<DWORD>(sizeof(value));
-            const LONG result = RegEnumValueW(
-                key, index++, name, &nameLength, nullptr, &type,
-                reinterpret_cast<BYTE*>(value), &valueLength);
-            if (result == ERROR_NO_MORE_ITEMS) break;
-            if (result != ERROR_SUCCESS) break;
-            if (type == REG_SZ || type == REG_EXPAND_SZ) {
-                value[(std::size(value) - 1)] = L'\0';
-                stateValues[name] = value;
-            }
-        }
-        RegCloseKey(key);
-    }
-
-    void putRegistryValue(const wchar_t* key, const std::wstring& value) const {
-        HKEY handle = nullptr;
-        if (RegCreateKeyExW(HKEY_CURRENT_USER, kSettingsRegistryKey, 0, nullptr,
-                            0, KEY_WRITE, nullptr, &handle, nullptr) !=
-            ERROR_SUCCESS) return;
-        RegSetValueExW(handle, key, 0, REG_SZ,
-                       reinterpret_cast<const BYTE*>(value.c_str()),
-                       static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
-        RegCloseKey(handle);
-    }
-
-    void loadStateStore() const {
-        if (stateLoaded) return;
-        stateLoaded = true;
-        if (hasResetMarker()) {
-            stateValues.clear();
-            if (flushStateStore()) clearResetMarker();
-            return;
-        }
-        std::ifstream file(settingsPath(), std::ios::binary);
-        if (!file) return;
-        std::string bytes((std::istreambuf_iterator<char>(file)),
-                          std::istreambuf_iterator<char>());
-        if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
-            static_cast<unsigned char>(bytes[1]) == 0xBB &&
-            static_cast<unsigned char>(bytes[2]) == 0xBF) {
-            bytes.erase(0, 3);
-        }
-        const std::wstring text = utf8ToWide(bytes);
-        std::wstringstream stream(text);
-        std::wstring line;
-        while (std::getline(stream, line)) {
-            if (line.empty() || line[0] == L'[' || line[0] == L'#') continue;
-            const std::size_t equals = line.find(L'=');
-            if (equals == std::wstring::npos) continue;
-            const std::wstring key = line.substr(0, equals);
-            if (key.empty()) continue;
-            stateValues[key] = unescapeStateValue(line.substr(equals + 1));
-        }
-        loadRegistryValues();
-    }
-
-    bool flushStateStore() const {
-        std::wstring text = L"[gui]\n";
-        for (const auto& [key, value] : stateValues) {
-            text += key + L"=" + escapeStateValue(value) + L"\n";
-        }
-        const std::string bytes = wideToUtf8(text);
-        const std::filesystem::path target = settingsPath();
-        const std::filesystem::path temporary = target.parent_path() / L"settings.tmp";
-        {
-            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-            if (!file) {
-                std::ofstream direct(target, std::ios::binary | std::ios::trunc);
-                if (!direct) return false;
-                direct.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-                direct.flush();
-                return static_cast<bool>(direct);
-            }
-            file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            file.flush();
-            if (!file) return false;
-        }
-        if (!MoveFileExW(temporary.c_str(), target.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            std::error_code error;
-            std::filesystem::remove(temporary, error);
-            std::ofstream direct(target, std::ios::binary | std::ios::trunc);
-            if (!direct) return false;
-            direct.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            direct.flush();
-            return static_cast<bool>(direct);
-        }
-        return true;
-    }
-
-    std::wstring getIni(const wchar_t* key, const wchar_t* fallback = L"") const {
-        loadStateStore();
-        const auto found = stateValues.find(key);
-        return found == stateValues.end() ? fallback : found->second;
-    }
-
-    void putIni(const wchar_t* key, const std::wstring& value) {
-        loadStateStore();
-        stateValues[key] = value;
-        putRegistryValue(key, value);
-        flushStateStore();
-    }
-
-    void recordLaunch() {
-        loadStateStore();
-        std::wstring& value = stateValues[L"launches"];
-        const unsigned long long previous = _wcstoui64(value.c_str(), nullptr, 10);
-        value = std::to_wstring(previous + 1);
-        flushStateStore();
+    bool recordLaunch() {
+        settings.begin();
+        const int previous = settings.number(L"launches", 0);
+        settings.set(L"launches", std::to_wstring(previous + 1));
+        return settings.save();
     }
 
     void loadSettings() {
-        agreementAccepted = getIni(L"agreement", L"0") == L"1" &&
-                            getIni(L"agreementVersion", L"0") == L"2";
-        alwaysShowAnnouncement = getIni(L"alwaysShowAnnouncement", L"1") != L"0";
-        enableCompareGcc = getIni(L"enableCompareGcc", L"1") != L"0";
-        uiFontSize = std::clamp(_wtoi(getIni(L"uiFontSize", L"13").c_str()), 10, 26);
-        codeFontSize = std::clamp(_wtoi(getIni(L"codeFontSize", L"15").c_str()), 10, 28);
-        letterSpacing = std::clamp(_wtoi(getIni(L"letterSpacing", L"0").c_str()), 0, 4);
+        settings.begin();
+        agreementAccepted = settings.flag(L"agreement", false) &&
+                            settings.get(L"agreementVersion") == L"2";
+        alwaysShowAnnouncement = settings.flag(L"alwaysShowAnnouncement", true);
+        enableCompareGcc = settings.flag(L"enableCompareGcc", true);
+        uiFontSize = std::clamp(settings.number(L"uiFontSize", 13), 10, 26);
+        codeFontSize = std::clamp(settings.number(L"codeFontSize", 15), 10, 28);
+        letterSpacing = std::clamp(settings.number(L"letterSpacing", 0), 0, 4);
         for (const auto& def : themeColorDefs()) {
-            *def.value = colorFromHex(getIni(def.key), *def.value);
+            *def.value = colorFromHex(settings.get(def.key), *def.value);
         }
         // Source and output start empty by design; the user must choose them
         // explicitly for every new session.
         selectedInput.clear();
         selectedOutput.clear();
-        selectedGcc = getIni(L"gcc");
+        selectedGcc = settings.get(L"gcc");
         setText(input, selectedInput);
         setText(output, selectedOutput);
         setText(gcc, selectedGcc);
-        const int standardIndex = std::clamp(_wtoi(getIni(L"standard", L"3").c_str()), 0, 3);
+        const int standardIndex = std::clamp(settings.number(L"standard", 3), 0, 3);
         SendMessageW(standard, CB_SETCURSEL, static_cast<WPARAM>(standardIndex), 0);
         pchPolicy = static_cast<crucible::PchPolicy>(
-            std::clamp(_wtoi(getIni(L"pch", L"0").c_str()), 0, 3));
-        lineMarkers = getIni(L"lineMarkers", L"1") != L"0";
-        keepComments = getIni(L"keepComments", L"0") != L"0";
+            std::clamp(settings.number(L"pch", 0), 0, 3));
+        lineMarkers = settings.flag(L"lineMarkers", true);
+        keepComments = settings.flag(L"keepComments", false);
 
         includeDirs.clear();
-        for (const auto& part : splitOptionLines(getIni(L"includes"))) {
+        for (const auto& part : splitOptionLines(settings.get(L"includes"))) {
             includeDirs.emplace_back(part);
         }
         commandActions.clear();
-        for (const auto& part : splitOptionLines(getIni(L"defines"))) {
+        for (const auto& part : splitOptionLines(settings.get(L"defines"))) {
             crucible::CommandLineAction action;
             action.kind = crucible::CommandLineAction::Kind::Define;
             action.text = wideToUtf8(part);
@@ -1604,21 +1407,20 @@ struct AppState {
     }
 
     void saveSettings() {
-        putIni(L"input", selectedInput);
-        putIni(L"output", selectedOutput);
-        putIni(L"gcc", selectedGcc);
-        putIni(L"standard", std::to_wstring(
+        settings.begin();
+        settings.set(L"gcc", selectedGcc);
+        settings.set(L"standard", std::to_wstring(
             static_cast<int>(SendMessageW(standard, CB_GETCURSEL, 0, 0))));
-        putIni(L"pch", std::to_wstring(static_cast<int>(pchPolicy)));
-        putIni(L"lineMarkers", lineMarkers ? L"1" : L"0");
-        putIni(L"keepComments", keepComments ? L"1" : L"0");
-        putIni(L"alwaysShowAnnouncement", alwaysShowAnnouncement ? L"1" : L"0");
-        putIni(L"enableCompareGcc", enableCompareGcc ? L"1" : L"0");
-        putIni(L"uiFontSize", std::to_wstring(uiFontSize));
-        putIni(L"codeFontSize", std::to_wstring(codeFontSize));
-        putIni(L"letterSpacing", std::to_wstring(letterSpacing));
+        settings.set(L"pch", std::to_wstring(static_cast<int>(pchPolicy)));
+        settings.set(L"lineMarkers", lineMarkers ? L"1" : L"0");
+        settings.set(L"keepComments", keepComments ? L"1" : L"0");
+        settings.set(L"alwaysShowAnnouncement", alwaysShowAnnouncement ? L"1" : L"0");
+        settings.set(L"enableCompareGcc", enableCompareGcc ? L"1" : L"0");
+        settings.set(L"uiFontSize", std::to_wstring(uiFontSize));
+        settings.set(L"codeFontSize", std::to_wstring(codeFontSize));
+        settings.set(L"letterSpacing", std::to_wstring(letterSpacing));
         for (const auto& def : themeColorDefs()) {
-            putIni(def.key, colorToHex(*def.value));
+            settings.set(def.key, colorToHex(*def.value));
         }
         std::wstring includes;
         for (const auto& dir : includeDirs) {
@@ -1630,8 +1432,9 @@ struct AppState {
             if (!defines.empty()) defines += L"|";
             defines += utf8ToWide(action.text);
         }
-        putIni(L"includes", includes);
-        putIni(L"defines", defines);
+        settings.set(L"includes", includes);
+        settings.set(L"defines", defines);
+        settings.save();
     }
 
     std::wstring buildCliCommand() {
@@ -2263,7 +2066,7 @@ struct AppState {
             if (announcementWorker.joinable()) announcementWorker.detach();
             KillTimer(window, 1);
             KillTimer(window, 2);
-            if (!skipSaveOnExit) saveSettings();
+            saveSettings();
             if (uiFont) DeleteObject(uiFont);
             if (titleFont) DeleteObject(titleFont);
             if (subtitleFont) DeleteObject(subtitleFont);
@@ -2577,8 +2380,9 @@ LRESULT CALLBACK AgreementProc(HWND window, UINT message, WPARAM wParam, LPARAM 
     case WM_COMMAND:
         if (LOWORD(wParam) == IDOK) {
             state->accepted = true;
-            state->app->putIni(L"agreement", L"1");
-            state->app->putIni(L"agreementVersion", L"2");
+            state->app->settings.set(L"agreement", L"1");
+            state->app->settings.set(L"agreementVersion", L"2");
+            state->app->settings.save();
             DestroyWindow(window);
             return 0;
         }
@@ -2876,6 +2680,7 @@ struct SettingsState {
     bool fontOpen = false;
     bool colorOpen = false;
     bool fullScreenMode = false;
+    bool fontDirty = false;
     RECT normalRect{};
 };
 
@@ -3271,9 +3076,9 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
             SendMessageW(state->codeTrack, TBM_GETPOS, 0, 0));
         state->app->letterSpacing = static_cast<int>(
             SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0));
-        state->app->putIni(L"uiFontSize", std::to_wstring(state->app->uiFontSize));
-        state->app->putIni(L"codeFontSize", std::to_wstring(state->app->codeFontSize));
-        state->app->putIni(L"letterSpacing", std::to_wstring(state->app->letterSpacing));
+        // Do not touch the store on every scroll notification; the 400 ms
+        // timer flushes the drag once and the dialog commits on close.
+        state->fontDirty = true;
         state->app->rebuildFonts();
         return 0;
     case WM_CTLCOLORSTATIC: {
@@ -3314,10 +3119,12 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                 state->app->uiFontSize = uiSize;
                 state->app->codeFontSize = codeSize;
                 state->app->letterSpacing = spacing;
-                state->app->putIni(L"uiFontSize", std::to_wstring(uiSize));
-                state->app->putIni(L"codeFontSize", std::to_wstring(codeSize));
-                state->app->putIni(L"letterSpacing", std::to_wstring(spacing));
+                state->fontDirty = true;
                 state->app->rebuildFonts();
+            }
+            if (state->fontDirty) {
+                state->fontDirty = false;
+                state->app->saveSettings();
             }
             return 0;
         }
@@ -3365,21 +3172,25 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         }
         if (LOWORD(wParam) == 3003) {
             if (MessageBoxW(window,
-                            L"此操作会导致设置选项清空，用户协议状态清空，软件启动计数器清空！",
+                            L"将清空所有设置、用户协议状态和启动次数，且无法恢复。",
                             L"重置本地缓存",
                             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
                 return 0;
             }
-            state->app->stateValues.clear();
-            state->app->stateLoaded = true;
-            if (!requestResetMarker()) {
-                MessageBoxW(window, L"无法写入重置标记，请检查系统权限。",
-                            L"重置本地缓存", MB_OK | MB_ICONERROR);
+            const bool clean = state->app->settings.reset();
+            if (!clean && !state->app->settings.pendingReset()) {
+                const std::wstring detail = state->app->settings.lastError();
+                std::wstring message = L"无法删除本地缓存：\n";
+                message += detail.empty() ? std::wstring(L"请检查文件或系统权限。")
+                                          : detail;
+                message += L"\n\n如果安装了安全软件，请将本程序加入信任列表后重试。";
+                MessageBoxW(window, message.c_str(), L"重置本地缓存",
+                            MB_OK | MB_ICONERROR);
                 return 0;
             }
-            RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\CrucibleCpp");
-            state->app->skipSaveOnExit = true;
-            MessageBoxW(window, L"设置、协议状态和启动计数已清空，软件将退出。",
+            MessageBoxW(window,
+                        clean ? L"本地缓存已清空，软件将退出。下次启动会重新显示用户协议。"
+                              : L"部分缓存文件正被占用，将在下次启动时完成清理。软件将退出。",
                         L"重置本地缓存", MB_OK | MB_ICONINFORMATION);
             ExitProcess(0);
         }
@@ -3663,9 +3474,10 @@ void applyPickerColor(AppState* app) {
     for (int index : app->colorSelection) {
         if (index >= 0 && index < static_cast<int>(defs.size())) {
             *defs[index].value = app->pickerColor;
-            app->putIni(defs[index].key, colorToHex(app->pickerColor));
+            app->settings.set(defs[index].key, colorToHex(app->pickerColor));
         }
     }
+    app->settings.save();
     app->applyThemeColors();
     InvalidateRect(app->window, nullptr, TRUE);
 }
@@ -3734,19 +3546,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 
 } // namespace
 
-namespace {
-
-std::filesystem::path appDataConfigDirectory() {
-    wchar_t buffer[MAX_PATH * 2]{};
-    const DWORD length = GetEnvironmentVariableW(L"APPDATA", buffer,
-                                                 static_cast<DWORD>(std::size(buffer)));
-    std::filesystem::path base = length > 0 ? std::filesystem::path(buffer)
-                                            : std::filesystem::path(L".");
-    return base / L"CrucibleCpp";
-}
-
-} // namespace
-
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     // Prefer per-monitor v2; otherwise Windows virtualizes GetClientRect on
     // high-DPI displays and the layout no longer matches the real window.
@@ -3768,7 +3567,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
 
     AppState state;
     state.instance = instance;
-    state.recordLaunch();
+    state.settingsWritable = state.recordLaunch();
     state.uiFont = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -3870,6 +3669,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             DestroyWindow(window);
             return 0;
         }
+    }
+
+    if (!state.settingsWritable &&
+        !(GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--run"))) {
+        // A security suite or an application-control policy can deny writes to
+        // %APPDATA% and HKCU. Say so instead of silently losing the session's
+        // settings; the reset button would fail for the same reason.
+        std::wstring message = L"无法写入设置缓存：\n";
+        message += state.settings.lastError();
+        message += L"\n\n本次运行中的设置更改不会被保存。\n"
+                   L"如果安装了安全软件，请将本程序加入信任列表后重试。";
+        MessageBoxW(window, message.c_str(), L"CrucibleCpp", MB_OK | MB_ICONWARNING);
     }
 
     state.fetchAnnouncement();

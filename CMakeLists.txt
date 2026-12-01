@@ -47,6 +47,7 @@ if(WIN32)
     find_package(Threads REQUIRED)
     add_executable(cruciblecpp-gui WIN32
         gui/main.cpp
+        gui/SettingsStore.cpp
         gui/resources.rc
     )
     target_link_libraries(cruciblecpp-gui PRIVATE
