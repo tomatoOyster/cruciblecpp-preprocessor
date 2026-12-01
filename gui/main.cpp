@@ -3664,6 +3664,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     SendMessageW(window, WM_SIZE, 0,
                  MAKELPARAM(client.right - client.left, client.bottom - client.top));
 
+    if (!state.settingsWritable && !state.settings.pendingReset() &&
+        !(GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--elevated"))) {
+        wchar_t module[MAX_PATH * 2]{};
+        if (GetModuleFileNameW(nullptr, module,
+                               static_cast<DWORD>(std::size(module))) != 0) {
+            const HINSTANCE launched = ShellExecuteW(
+                window, L"runas", module, L"--elevated", nullptr, SW_SHOWNORMAL);
+            if (reinterpret_cast<INT_PTR>(launched) > 32) {
+                DestroyWindow(window);
+                return 0;
+            }
+        }
+    }
+
     if (!state.agreementAccepted) {
         if (!showAgreementDialog(&state)) {
             DestroyWindow(window);
