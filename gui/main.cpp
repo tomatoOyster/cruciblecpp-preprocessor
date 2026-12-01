@@ -49,6 +49,16 @@ COLORREF kText = RGB(7, 59, 58);
 COLORREF kMuted = RGB(76, 112, 109);
 COLORREF kBorder = RGB(204, 226, 222);
 COLORREF kDanger = RGB(176, 58, 58);
+COLORREF kAccentHover = kAccent;
+COLORREF kAccentPressed = kAccent;
+COLORREF kAccentText = RGB(255, 255, 255);
+COLORREF kAccentTextOnPanel = kAccent;
+COLORREF kPanelHover = kPanel;
+COLORREF kDangerSoft = RGB(255, 238, 238);
+COLORREF kDangerBorder = RGB(220, 180, 180);
+COLORREF kDisabledFill = RGB(239, 245, 243);
+COLORREF kDisabledBorder = RGB(215, 229, 225);
+COLORREF kDisabledText = RGB(150, 170, 166);
 
 std::wstring colorToHex(COLORREF color) {
     wchar_t buffer[16]{};
@@ -126,6 +136,36 @@ std::vector<ThemeColorDef> themeColorDefs() {
         {L"colorDiagnostics", L"诊断背景", &kDiagBackground},
     };
 }
+struct UiThemePreset {
+    const wchar_t* name;
+    COLORREF colors[12];
+};
+
+std::vector<UiThemePreset> uiThemePresets() {
+    return {
+        {L"默认青绿", {
+            RGB(244, 251, 249), RGB(7, 59, 58), RGB(255, 255, 255),
+            RGB(255, 255, 255), RGB(7, 59, 58), RGB(76, 112, 109),
+            RGB(8, 127, 120), RGB(224, 247, 243), RGB(204, 226, 222),
+            RGB(176, 58, 58), RGB(255, 255, 255), RGB(255, 255, 255)}},
+        {L"护眼米色", {
+            RGB(247, 241, 227), RGB(62, 74, 58), RGB(255, 253, 247),
+            RGB(255, 253, 247), RGB(46, 53, 40), RGB(108, 117, 99),
+            RGB(107, 127, 85), RGB(232, 238, 220), RGB(215, 208, 190),
+            RGB(163, 74, 60), RGB(255, 253, 247), RGB(255, 253, 247)}},
+        {L"深色护眼", {
+            RGB(16, 23, 22), RGB(10, 17, 16), RGB(23, 33, 31),
+            RGB(23, 33, 31), RGB(230, 244, 240), RGB(157, 184, 177),
+            RGB(63, 191, 173), RGB(30, 58, 53), RGB(42, 60, 55),
+            RGB(224, 108, 98), RGB(18, 27, 25), RGB(18, 27, 25)}},
+        {L"高对比", {
+            RGB(255, 255, 255), RGB(0, 0, 0), RGB(255, 255, 255),
+            RGB(255, 255, 255), RGB(0, 0, 0), RGB(40, 40, 40),
+            RGB(0, 92, 170), RGB(220, 235, 255), RGB(0, 0, 0),
+            RGB(180, 0, 0), RGB(255, 255, 255), RGB(255, 255, 255)}},
+    };
+}
+
 constexpr wchar_t kAgreementText[] = LR"AGREEMENT(CrucibleCpp 用户协议
 
 协议版本：2.0
@@ -419,6 +459,52 @@ COLORREF blendColor(COLORREF from, COLORREF to, float t) {
     return RGB(mix(GetRValue(from), GetRValue(to)),
                mix(GetGValue(from), GetGValue(to)),
                mix(GetBValue(from), GetBValue(to)));
+}
+
+double relativeLuminance(COLORREF color) {
+    auto channel = [](int value) {
+        const double normalized = value / 255.0;
+        return normalized <= 0.04045
+                   ? normalized / 12.92
+                   : std::pow((normalized + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(GetRValue(color)) +
+           0.7152 * channel(GetGValue(color)) +
+           0.0722 * channel(GetBValue(color));
+}
+
+double contrastRatio(COLORREF first, COLORREF second) {
+    const double a = relativeLuminance(first);
+    const double b = relativeLuminance(second);
+    const double lighter = std::max(a, b);
+    const double darker = std::min(a, b);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+COLORREF readableTextColor(COLORREF background) {
+    const COLORREF black = RGB(0, 0, 0);
+    const COLORREF white = RGB(255, 255, 255);
+    return contrastRatio(background, black) >= contrastRatio(background, white)
+               ? black
+               : white;
+}
+
+COLORREF readableAccentOn(COLORREF accent, COLORREF background, COLORREF fallback) {
+    if (contrastRatio(accent, background) >= 3.0) return accent;
+    return fallback;
+}
+
+void refreshDerivedThemeColors() {
+    kAccentHover = blendColor(kAccent, RGB(255, 255, 255), 0.16f);
+    kAccentPressed = blendColor(kAccent, RGB(0, 0, 0), 0.20f);
+    kAccentText = readableTextColor(kAccent);
+    kAccentTextOnPanel = readableAccentOn(kAccent, kPanel, kText);
+    kPanelHover = blendColor(kPanel, kAccentSoft, 0.65f);
+    kDangerSoft = blendColor(kPanel, kDanger, 0.12f);
+    kDangerBorder = blendColor(kBorder, kDanger, 0.55f);
+    kDisabledFill = blendColor(kPanel, kBackground, 0.65f);
+    kDisabledBorder = blendColor(kBorder, kBackground, 0.55f);
+    kDisabledText = blendColor(kMuted, kPanel, 0.55f);
 }
 
 struct Announcement {
@@ -925,6 +1011,7 @@ struct AppState {
     }
 
     void applyThemeColors() {
+        refreshDerivedThemeColors();
         if (backgroundBrush) DeleteObject(backgroundBrush);
         if (panelBrush) DeleteObject(panelBrush);
         if (outputBackgroundBrush) DeleteObject(outputBackgroundBrush);
@@ -1022,7 +1109,7 @@ struct AppState {
         DrawTextW(dc, utf8ToWide(announcement.body).c_str(), -1, &body,
                   DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
         if (!announcementLink.empty()) {
-            SetTextColor(dc, kAccent);
+            SetTextColor(dc, kAccentTextOnPanel);
             RECT link{58, 76, client.right - 40, 100};
             DrawTextW(dc, announcementLinkText.c_str(), -1, &link,
                       DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -1049,7 +1136,7 @@ struct AppState {
         SelectObject(dc, oldCrossPen);
         DeleteObject(crossPen);
         SelectObject(dc, announcementBodyFont);
-        SetTextColor(dc, kAccent);
+        SetTextColor(dc, kAccentTextOnPanel);
         RECT expand{client.right - 218, 74, client.right - 50, 102};
         DrawTextW(dc, L"展开全屏", -1, &expand,
                   DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
@@ -1150,12 +1237,12 @@ struct AppState {
         DeleteObject(mark);
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, titleFont);
-        SetTextColor(dc, RGB(235, 255, 251));
+        SetTextColor(dc, readableTextColor(kHeader));
         RECT brand{104, 18, screen.right - 40, 56};
         DrawTextW(dc, L"CrucibleCpp 公告", -1, &brand,
                   DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         SelectObject(dc, subtitleFont);
-        SetTextColor(dc, RGB(143, 211, 201));
+        SetTextColor(dc, blendColor(readableTextColor(kHeader), kHeader, 0.35f));
         RECT sub{106, 56, screen.right - 40, 78};
         DrawTextW(dc, L"Announcement", -1, &sub,
                   DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -1889,32 +1976,32 @@ struct AppState {
         }
         COLORREF fill = primary ? kAccent : kPanel;
         COLORREF border = primary ? kAccent : kBorder;
-        COLORREF textColor = primary ? RGB(255, 255, 255) : kText;
+        COLORREF textColor = primary ? kAccentText : kText;
         if (danger) {
             fill = kPanel;
-            border = RGB(220, 180, 180);
+            border = kDangerBorder;
             textColor = kDanger;
         }
         if (hover > 0.0f && !disabled) {
             if (primary) {
-                fill = blendColor(kAccent, RGB(24, 164, 151), hover);
-                border = blendColor(kAccent, RGB(24, 164, 151), hover);
+                fill = blendColor(kAccent, kAccentHover, hover);
+                border = fill;
             } else if (danger) {
-                fill = blendColor(kPanel, RGB(255, 238, 238), hover);
-                border = blendColor(RGB(220, 180, 180), kDanger, hover);
+                fill = blendColor(kPanel, kDangerSoft, hover);
+                border = blendColor(kDangerBorder, kDanger, hover);
             } else {
-                fill = blendColor(kPanel, kAccentSoft, hover);
+                fill = blendColor(kPanel, kPanelHover, hover);
                 border = blendColor(kBorder, kAccent, hover);
-                textColor = blendColor(kText, RGB(5, 96, 90), hover);
+                textColor = blendColor(kText, kAccentTextOnPanel, hover);
             }
         }
         if (selected) {
-            fill = primary ? RGB(6, 104, 98) : kAccentSoft;
+            fill = primary ? kAccentPressed : kAccentSoft;
         }
         if (disabled) {
-            fill = RGB(239, 245, 243);
-            border = RGB(215, 229, 225);
-            textColor = RGB(150, 170, 166);
+            fill = kDisabledFill;
+            border = kDisabledBorder;
+            textColor = kDisabledText;
         }
         HBRUSH brush = CreateSolidBrush(fill);
         HPEN pen = CreatePen(PS_SOLID, 1, border);
@@ -2692,6 +2779,7 @@ struct SettingsState {
     HWND spacingTrack = nullptr;
     HWND gapValue = nullptr;
     HWND gapTrack = nullptr;
+    HWND themePreset = nullptr;
     HWND wheel = nullptr;
     HWND colorMode = nullptr;
     HWND applyColor = nullptr;
@@ -2735,7 +2823,7 @@ void updateFontLabels(SettingsState* state) {
 int settingsExpandedHeight(const SettingsState* state) {
     int height = 430;
     if (state->fontOpen) height += 230;
-    if (state->colorOpen) height += 320;
+    if (state->colorOpen) height += 360;
     return height;
 }
 
@@ -2764,6 +2852,8 @@ void layoutSettings(SettingsState* state, int width, int height) {
     MoveWindow(state->colorHeader, margin, y, width - 2 * margin, 34, TRUE);
     y += row;
     if (state->colorOpen) {
+        MoveWindow(state->themePreset, margin, y, width - 2 * margin, 200, TRUE);
+        y += 32;
         const int wheelHeight = std::min(240, std::max(160, height - y - 130));
         MoveWindow(state->wheel, margin, y, width - 2 * margin, wheelHeight, TRUE);
         y += wheelHeight + 8;
@@ -3066,6 +3156,12 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                           180, 394, 500, 32, window,
                                           reinterpret_cast<HMENU>(4013), state->app->instance,
                                           nullptr);
+        state->themePreset = CreateWindowExW(0, WC_COMBOBOXW, L"",
+                                              WS_CHILD | WS_TABSTOP | WS_VSCROLL |
+                                                  CBS_DROPDOWNLIST,
+                                              22, 200, 600, 200, window,
+                                              reinterpret_cast<HMENU>(4020), state->app->instance,
+                                              nullptr);
         state->wheel = CreateWindowExW(WS_EX_CLIENTEDGE, L"CrucibleCppColorWheel", L"",
                                        WS_CHILD, 22, 200, 600, 220, window, nullptr,
                                        state->app->instance, state->app);
@@ -3109,7 +3205,7 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                              state->announcementTrack, state->fullscreenAnnouncementValue,
                              state->fullscreenAnnouncementTrack, state->spacingValue,
                              state->spacingTrack, state->gapValue, state->gapTrack,
-                             state->colorMode, state->applyColor,
+                             state->themePreset, state->colorMode, state->applyColor,
                              state->colorStatus, state->reset, state->fullscreen,
                              state->ok, state->cancel}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
@@ -3132,6 +3228,11 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                      state->app->fullscreenAnnouncementFontSize);
         SendMessageW(state->spacingTrack, TBM_SETPOS, TRUE, state->app->letterSpacing);
         SendMessageW(state->gapTrack, TBM_SETPOS, TRUE, state->app->actionButtonGap);
+        for (const auto& preset : uiThemePresets()) {
+            SendMessageW(state->themePreset, CB_ADDSTRING, 0,
+                         reinterpret_cast<LPARAM>(preset.name));
+        }
+        SendMessageW(state->themePreset, CB_SETCURSEL, 0, 0);
         updateFontLabels(state);
         ShowWindow(state->uiValue, SW_HIDE); ShowWindow(state->uiTrack, SW_HIDE);
         ShowWindow(state->codeValue, SW_HIDE); ShowWindow(state->codeTrack, SW_HIDE);
@@ -3140,6 +3241,7 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         ShowWindow(state->fullscreenAnnouncementTrack, SW_HIDE);
         ShowWindow(state->spacingValue, SW_HIDE); ShowWindow(state->spacingTrack, SW_HIDE);
         ShowWindow(state->gapValue, SW_HIDE); ShowWindow(state->gapTrack, SW_HIDE);
+        ShowWindow(state->themePreset, SW_HIDE);
         ShowWindow(state->wheel, SW_HIDE); ShowWindow(state->colorMode, SW_HIDE);
         ShowWindow(state->applyColor, SW_HIDE); ShowWindow(state->colorStatus, SW_HIDE);
         state->app->settingsState = state;
@@ -3254,7 +3356,8 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         if (LOWORD(wParam) == 4002) {
             state->colorOpen = !state->colorOpen;
             SetWindowTextW(state->colorHeader, state->colorOpen ? L"▼  颜色与调色盘" : L"▶  颜色与调色盘");
-            for (HWND control : {state->wheel, state->colorMode, state->applyColor, state->colorStatus}) {
+            for (HWND control : {state->themePreset, state->wheel, state->colorMode,
+                                 state->applyColor, state->colorStatus}) {
                 ShowWindow(control, state->colorOpen ? SW_SHOW : SW_HIDE);
             }
             RECT work{};
@@ -3263,6 +3366,28 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                          static_cast<int>(work.bottom - work.top) - 40);
             SetWindowPos(window, nullptr, 0, 0, 850, desired,
                          SWP_NOMOVE | SWP_NOZORDER);
+            return 0;
+        }
+        if (LOWORD(wParam) == 4020 && HIWORD(wParam) == CBN_SELCHANGE) {
+            const int preset = static_cast<int>(
+                SendMessageW(state->themePreset, CB_GETCURSEL, 0, 0));
+            const auto presets = uiThemePresets();
+            const auto defs = themeColorDefs();
+            if (preset >= 0 && preset < static_cast<int>(presets.size()) &&
+                defs.size() == 12) {
+                for (std::size_t i = 0; i < defs.size(); ++i) {
+                    *defs[i].value = presets[preset].colors[i];
+                    state->app->settings.set(defs[i].key,
+                                             colorToHex(*defs[i].value));
+                }
+                state->app->settings.save();
+                state->app->pickerColor = kAccent;
+                rgbToHsv(state->app->pickerColor, state->app->pickerHue,
+                         state->app->pickerSat, state->app->pickerVal);
+                state->app->applyThemeColors();
+                InvalidateRect(state->wheel, nullptr, TRUE);
+                SetWindowTextW(state->colorStatus, L"已应用配色方案。");
+            }
             return 0;
         }
         if (LOWORD(wParam) == 4007) {
