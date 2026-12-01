@@ -1,7 +1,7 @@
 # CrucibleCpp Preprocessor
 
 <p align="center">
-  <a href="https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.2"><img alt="Release v3.1.2" src="https://img.shields.io/github/v/release/tomatoOyster/cruciblecpp-preprocessor?color=087f78&amp;label=release"></a>
+  <a href="https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.3"><img alt="Release v3.1.3" src="https://img.shields.io/github/v/release/tomatoOyster/cruciblecpp-preprocessor?color=087f78&amp;label=release"></a>
   <a href="LICENSE"><img alt="License: CC BY-NC 4.0" src="https://img.shields.io/badge/license-CC%20BY--NC%204.0-087f78.svg"></a>
   <a href="LICENSE-MIT"><img alt="Legacy license: MIT" src="https://img.shields.io/badge/legacy%20license-MIT-087f78.svg"></a>
   <a href="https://hfsdr.cn"><img alt="Website hfsdr.cn" src="https://img.shields.io/badge/website-hfsdr.cn-087f78.svg"></a>
@@ -15,9 +15,9 @@
   <img alt="No runtime dependencies" src="https://img.shields.io/badge/dependencies-0-073b3a.svg">
 </p>
 
-> **V3.1.2** — Windows x64 独立 C++ 预处理器，同时提供 CLI 和原生 Windows GUI；自动发现 PATH 中的 GCC 头文件目录，直接替代 `g++ -E` 的预处理步骤。
+> **V3.1.3** — Windows x64 独立 C++ 预处理器，同时提供 CLI 和原生 Windows GUI；自动发现 PATH 中的 GCC 头文件目录，直接替代 `g++ -E` 的预处理步骤。
 >
-> [下载 V3.1.2](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.2) · [GUI Windows x64](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.2/cruciblecpp-preprocessor-v3.1.2-win64-gui.zip) · [Changelog](CHANGELOG.md) · [License](LICENSE)
+> [下载 V3.1.3](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.3) · [GUI Windows x64](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-preprocessor-v3.1.3-win64-gui.zip) · [Changelog](CHANGELOG.md) · [License](LICENSE)
 >
 > 官网：[hfsdr.cn](https://hfsdr.cn) · [官网源码（MIT）](https://github.com/tomatoOyster/cruciblecpp-website)
 
@@ -64,9 +64,9 @@ cruciblecpp-gui.exe            原生 Win32 GUI
 
 ### 下载
 
-- [GUI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.2/cruciblecpp-preprocessor-v3.1.2-win64-gui.zip)
-- [GUI 独立 exe](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.2/cruciblecpp-gui.exe)
-- [CLI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.2/cruciblecpp-preprocessor-v3.1.2-win64.zip)
+- [GUI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-preprocessor-v3.1.3-win64-gui.zip)
+- [GUI 独立 exe](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-gui.exe)
+- [CLI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-preprocessor-v3.1.3-win64.zip)
 
 ### GUI 功能
 
@@ -108,6 +108,27 @@ HKEY_CURRENT_USER\Software\CrucibleCpp\Settings
 GUI 已通过 manifest 固定为管理员权限启动。CLI 默认普通权限，只有显式执行 `elevate` / `--elevate` 才重新以管理员身份启动。
 
 如果启动时提示无法写入设置缓存，或重置提示权限不足，请先检查安全软件（如火绒、联想电脑管家等）是否拦截了本程序对 `%APPDATA%` 和 `HKEY_CURRENT_USER\Software\CrucibleCpp` 的访问，并把 `cruciblecpp-gui.exe` 加入信任列表。
+
+### 匿名使用统计
+
+GUI 和 CLI 会向 `https://hfsdr.cn/api/telemetry` 发送匿名使用统计：
+
+- 随机匿名安装 ID
+- 启动事件
+- 成功预处理事件
+- 版本
+- 平台
+- 前端类型（GUI / CLI）
+
+不会上传源码、文件路径、文件名、GCC 路径、Include 目录或宏定义。匿名 ID 保存在 HKCU 的 `Software\CrucibleCpp\Telemetry`；重置本地缓存后会生成新的 ID。
+
+统计后台：
+
+```text
+https://hfsdr.cn/admin/
+```
+
+需要密码访问，显示最近 5 分钟在线用户、累计用户、启动次数和预处理次数。
 
 ### GUI 公告
 

@@ -1,6 +1,7 @@
 #include "Charset.h"
 #include "GccDiscovery.h"
 #include "Preprocessor.h"
+#include "Telemetry.h"
 
 #include <algorithm>
 #include <chrono>
@@ -316,7 +317,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (arg == "--version") {
-            std::cout << "cruciblecpp-preprocessor 3.1.2\n";
+            std::cout << "cruciblecpp-preprocessor 3.1.3\n";
             return 0;
         }
         if (arg == "-o" || arg == "--output") {
@@ -826,6 +827,9 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    const std::wstring telemetryId = crucible::telemetry::anonymousId();
+    crucible::telemetry::sendAsync(telemetryId, "launch", "cli");
+
     int result = 0;
     for (std::size_t index = 0; index < inputs.size(); ++index) {
         crucible::PreprocessorOptions fileOptions = options;
@@ -840,6 +844,9 @@ int main(int argc, char** argv) {
         }
         crucible::Preprocessor preprocessor(std::move(fileOptions));
         const int code = preprocessor.run();
+        if (code == 0) {
+            crucible::telemetry::sendBlocking(telemetryId, "preprocess", "cli");
+        }
         if (code != 0 && result == 0) {
             result = code;
         }

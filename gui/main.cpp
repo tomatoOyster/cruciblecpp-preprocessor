@@ -1,6 +1,7 @@
 #include "GccDiscovery.h"
 #include "Preprocessor.h"
 #include "SettingsStore.h"
+#include "../src/Telemetry.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -168,8 +169,8 @@ std::vector<UiThemePreset> uiThemePresets() {
 
 constexpr wchar_t kAgreementText[] = LR"AGREEMENT(CrucibleCpp 用户协议
 
-协议版本：2.0
-生效日期：2026 年 11 月 26 日
+协议版本：3.0
+生效日期：2026 年 12 月 2 日
 开发者：BA3RZL
 适用范围：CrucibleCpp 官方 CLI、Windows GUI、源代码、文档及发行文件
 
@@ -260,26 +261,34 @@ yywxdm@outlook.com
 
 静态发行版不再依赖 MinGW 的 libstdc++-6.dll、libgcc_s_seh-1.dll 和 libwinpthread-1.dll，但仍依赖 Windows 系统 DLL 和 UCRT 系统组件。开发者不对第三方工具链、系统组件或运行环境的行为作出保证。
 
-9. 本地数据与隐私
+9. 本地数据、匿名统计与隐私
 
-当前版本不包含账号系统、遥测或代码上传功能。CLI 和 GUI 在本机执行预处理，GUI 调用本机 GCC 完成预处理、对比和编译。
+CLI 和 GUI 在本机执行预处理，GUI 调用本机 GCC 完成预处理、对比和编译。源代码、输出文件路径、文件名、文件内容、GCC 路径、Include 目录和宏定义不会上传。
 
-GUI 可能在本地保存：
+本软件会发送匿名使用统计，用于了解版本使用情况和改进产品。每次启动以及每次成功完成预处理时，客户端会向：
+
+https://hfsdr.cn/api/telemetry
+
+发送以下字段：
+
+随机生成的匿名安装 ID；
+事件类型（启动 / 成功预处理）；
+软件版本；
+平台（windows-x64）；
+前端类型（gui / cli）。
+
+匿名安装 ID 保存在本机注册表 HKEY_CURRENT_USER\Software\CrucibleCpp\Telemetry，不包含用户名、邮箱、机器名、IP 地址或硬件序列号。服务端不会在统计数据库中保存源码或文件内容。
+
+本地还会保存：
 
 用户协议同意状态；
 GCC 路径、C++ 标准、PCH、行标记、注释等设置；
-Include 目录和宏定义；
+用户主动填写的 Include 目录和宏定义；
 GUI 启动次数。
 
-启动次数当前只记录、不参与业务逻辑，和设置一起写入：
+这些本地设置写入 %APPDATA%\CrucibleCpp\settings.ini，并镜像到 HKEY_CURRENT_USER\Software\CrucibleCpp\Settings。
 
-%APPDATA%\CrucibleCpp\settings.ini
-
-并在 HKEY_CURRENT_USER\Software\CrucibleCpp\Settings 保存一份镜像。
-
-这些数据不会由本软件主动上传。你可以自行删除 %APPDATA%\CrucibleCpp 下的配置文件，或在设置中执行“重置本地缓存”。
-
-如果未来版本加入网络功能，开发者会通过协议更新或单独说明告知数据处理方式。
+你可以在设置中执行“重置本地缓存”，删除本地设置、协议状态和匿名安装 ID；下次启动会生成新的匿名 ID。
 
 10. 协议变更与版本更新
 
@@ -574,7 +583,7 @@ Announcement parseAnnouncement(const std::string& text) {
 
 std::string fetchAnnouncementText() {
     std::string result;
-    HINTERNET session = WinHttpOpen(L"CrucibleCpp/3.1.2",
+    HINTERNET session = WinHttpOpen(L"CrucibleCpp/3.1.3",
                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return result;
@@ -834,6 +843,7 @@ struct AppState {
     bool alwaysShowAnnouncement = true;
     bool enableCompareGcc = true;
     bool settingsWritable = true;
+    std::wstring telemetryId;
     SettingsState* settingsState = nullptr;
     HWND colorOverlay = nullptr;
     bool colorPickMode = false;
@@ -1465,7 +1475,7 @@ struct AppState {
     void loadSettings() {
         settings.begin();
         agreementAccepted = settings.flag(L"agreement", false) &&
-                            settings.get(L"agreementVersion") == L"2";
+                            settings.get(L"agreementVersion") == L"3";
         alwaysShowAnnouncement = settings.flag(L"alwaysShowAnnouncement", true);
         enableCompareGcc = settings.flag(L"enableCompareGcc", true);
         uiFontSize = std::clamp(settings.number(L"uiFontSize", 13), 10, 26);
@@ -1844,6 +1854,9 @@ struct AppState {
 
     void finishRun() {
         if (worker.joinable()) worker.join();
+        if (exitCode == 0 && !telemetryId.empty()) {
+            crucible::telemetry::sendAsync(telemetryId, "preprocess", "gui");
+        }
         setRunning(false);
         setText(outputView, editMultiline(utf8ToWide(resultOutput)).c_str());
         setText(diagView, editMultiline(utf8ToWide(resultDiagnostics)).c_str());
@@ -1890,7 +1903,7 @@ struct AppState {
         SelectObject(dc, subtitleFont);
         SetTextColor(dc, RGB(143, 211, 201));
         RECT subtitle{72, 44, client.right - 20, 66};
-        DrawTextW(dc, L"GCC 13 / 14 / 15  ·  Windows x64  ·  v3.1.2", -1,
+        DrawTextW(dc, L"GCC 13 / 14 / 15  ·  Windows x64  ·  v3.1.3", -1,
                   &subtitle, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
         auto drawPanel = [&](const RECT& rect) {
@@ -2487,7 +2500,7 @@ LRESULT CALLBACK AgreementProc(HWND window, UINT message, WPARAM wParam, LPARAM 
         if (LOWORD(wParam) == IDOK) {
             state->accepted = true;
             state->app->settings.set(L"agreement", L"1");
-            state->app->settings.set(L"agreementVersion", L"2");
+            state->app->settings.set(L"agreementVersion", L"3");
             state->app->settings.save();
             DestroyWindow(window);
             return 0;
@@ -3915,6 +3928,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             return 0;
         }
     }
+
+    state.telemetryId = crucible::telemetry::anonymousId();
+    crucible::telemetry::sendAsync(state.telemetryId, "launch", "gui");
 
     if (!state.settingsWritable &&
         !(GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--run"))) {
