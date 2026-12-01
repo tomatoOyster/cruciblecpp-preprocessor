@@ -782,6 +782,7 @@ struct AppState {
     int announcementFontSize = 13;
     int fullscreenAnnouncementFontSize = 20;
     int letterSpacing = 0;
+    int actionButtonGap = 6;
     crucible::gui::SettingsStore settings;
 
     void createControls() {
@@ -1220,7 +1221,7 @@ struct AppState {
         rowTwo.push_back({options, buttonWidthFor(options, 46)});
         rowTwo.push_back({copyCli, buttonWidthFor(copyCli, 76)});
         rowTwo.push_back({settingsButton, buttonWidthFor(settingsButton, 58)});
-        const int gap = 6;
+        const int gap = actionButtonGap;
         const int actionStart = editX + 110;
         const int availableAction = std::max(100, width - actionStart - margin);
         auto totalWidth = [&](const std::vector<ActionButton>& row) {
@@ -1386,6 +1387,7 @@ struct AppState {
         fullscreenAnnouncementFontSize =
             std::clamp(settings.number(L"fullscreenAnnouncementFontSize", 20), 12, 34);
         letterSpacing = std::clamp(settings.number(L"letterSpacing", 0), 0, 4);
+        actionButtonGap = std::clamp(settings.number(L"actionButtonGap", 6), 0, 30);
         for (const auto& def : themeColorDefs()) {
             *def.value = colorFromHex(settings.get(def.key), *def.value);
         }
@@ -1433,6 +1435,7 @@ struct AppState {
         settings.set(L"fullscreenAnnouncementFontSize",
                      std::to_wstring(fullscreenAnnouncementFontSize));
         settings.set(L"letterSpacing", std::to_wstring(letterSpacing));
+        settings.set(L"actionButtonGap", std::to_wstring(actionButtonGap));
         for (const auto& def : themeColorDefs()) {
             settings.set(def.key, colorToHex(*def.value));
         }
@@ -2687,6 +2690,8 @@ struct SettingsState {
     HWND fullscreenAnnouncementTrack = nullptr;
     HWND spacingValue = nullptr;
     HWND spacingTrack = nullptr;
+    HWND gapValue = nullptr;
+    HWND gapTrack = nullptr;
     HWND wheel = nullptr;
     HWND colorMode = nullptr;
     HWND applyColor = nullptr;
@@ -2722,11 +2727,14 @@ void updateFontLabels(SettingsState* state) {
     swprintf_s(buffer, L"字间距：%d px",
                static_cast<int>(SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0)));
     SetWindowTextW(state->spacingValue, buffer);
+    swprintf_s(buffer, L"按钮间距：%d px",
+               static_cast<int>(SendMessageW(state->gapTrack, TBM_GETPOS, 0, 0)));
+    SetWindowTextW(state->gapValue, buffer);
 }
 
 int settingsExpandedHeight(const SettingsState* state) {
     int height = 430;
-    if (state->fontOpen) height += 190;
+    if (state->fontOpen) height += 230;
     if (state->colorOpen) height += 320;
     return height;
 }
@@ -2749,7 +2757,9 @@ void layoutSettings(SettingsState* state, int width, int height) {
         MoveWindow(state->fullscreenAnnouncementTrack, margin + 184, y + 114, width - 2 * margin - 184, 32, TRUE);
         MoveWindow(state->spacingValue, margin, y + 160, 155, 22, TRUE);
         MoveWindow(state->spacingTrack, margin + 158, y + 154, width - 2 * margin - 158, 32, TRUE);
-        y += 190;
+        MoveWindow(state->gapValue, margin, y + 200, 155, 22, TRUE);
+        MoveWindow(state->gapTrack, margin + 158, y + 194, width - 2 * margin - 158, 32, TRUE);
+        y += 230;
     }
     MoveWindow(state->colorHeader, margin, y, width - 2 * margin, 34, TRUE);
     y += row;
@@ -2962,6 +2972,8 @@ void commitSettings(SettingsState* state) {
         SendMessageW(state->fullscreenAnnouncementTrack, TBM_GETPOS, 0, 0));
     state->app->letterSpacing = static_cast<int>(
         SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0));
+    state->app->actionButtonGap = static_cast<int>(
+        SendMessageW(state->gapTrack, TBM_GETPOS, 0, 0));
     if (!state->app->colorSelection.empty()) applyPickerColor(state->app);
     state->app->saveSettings();
     state->app->rebuildFonts();
@@ -3046,6 +3058,14 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                               180, 354, 500, 32, window,
                                               reinterpret_cast<HMENU>(4005), state->app->instance,
                                               nullptr);
+        state->gapValue = CreateWindowExW(0, L"STATIC", L"", labelStyle,
+                                          22, 400, 160, 22, window, nullptr,
+                                          state->app->instance, nullptr);
+        state->gapTrack = CreateWindowExW(0, TRACKBAR_CLASSW, L"",
+                                          WS_CHILD | WS_TABSTOP | TBS_HORZ | TBS_AUTOTICKS,
+                                          180, 394, 500, 32, window,
+                                          reinterpret_cast<HMENU>(4013), state->app->instance,
+                                          nullptr);
         state->wheel = CreateWindowExW(WS_EX_CLIENTEDGE, L"CrucibleCppColorWheel", L"",
                                        WS_CHILD, 22, 200, 600, 220, window, nullptr,
                                        state->app->instance, state->app);
@@ -3088,7 +3108,8 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                              state->codeValue, state->codeTrack, state->announcementValue,
                              state->announcementTrack, state->fullscreenAnnouncementValue,
                              state->fullscreenAnnouncementTrack, state->spacingValue,
-                             state->spacingTrack, state->colorMode, state->applyColor,
+                             state->spacingTrack, state->gapValue, state->gapTrack,
+                             state->colorMode, state->applyColor,
                              state->colorStatus, state->reset, state->fullscreen,
                              state->ok, state->cancel}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
@@ -3103,12 +3124,14 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         SendMessageW(state->announcementTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 26));
         SendMessageW(state->fullscreenAnnouncementTrack, TBM_SETRANGE, TRUE, MAKELPARAM(12, 34));
         SendMessageW(state->spacingTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 4));
+        SendMessageW(state->gapTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 30));
         SendMessageW(state->uiTrack, TBM_SETPOS, TRUE, state->app->uiFontSize);
         SendMessageW(state->codeTrack, TBM_SETPOS, TRUE, state->app->codeFontSize);
         SendMessageW(state->announcementTrack, TBM_SETPOS, TRUE, state->app->announcementFontSize);
         SendMessageW(state->fullscreenAnnouncementTrack, TBM_SETPOS, TRUE,
                      state->app->fullscreenAnnouncementFontSize);
         SendMessageW(state->spacingTrack, TBM_SETPOS, TRUE, state->app->letterSpacing);
+        SendMessageW(state->gapTrack, TBM_SETPOS, TRUE, state->app->actionButtonGap);
         updateFontLabels(state);
         ShowWindow(state->uiValue, SW_HIDE); ShowWindow(state->uiTrack, SW_HIDE);
         ShowWindow(state->codeValue, SW_HIDE); ShowWindow(state->codeTrack, SW_HIDE);
@@ -3116,6 +3139,7 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         ShowWindow(state->fullscreenAnnouncementValue, SW_HIDE);
         ShowWindow(state->fullscreenAnnouncementTrack, SW_HIDE);
         ShowWindow(state->spacingValue, SW_HIDE); ShowWindow(state->spacingTrack, SW_HIDE);
+        ShowWindow(state->gapValue, SW_HIDE); ShowWindow(state->gapTrack, SW_HIDE);
         ShowWindow(state->wheel, SW_HIDE); ShowWindow(state->colorMode, SW_HIDE);
         ShowWindow(state->applyColor, SW_HIDE); ShowWindow(state->colorStatus, SW_HIDE);
         state->app->settingsState = state;
@@ -3140,10 +3164,13 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
             SendMessageW(state->fullscreenAnnouncementTrack, TBM_GETPOS, 0, 0));
         state->app->letterSpacing = static_cast<int>(
             SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0));
+        state->app->actionButtonGap = static_cast<int>(
+            SendMessageW(state->gapTrack, TBM_GETPOS, 0, 0));
         // Do not touch the store on every scroll notification; the 400 ms
         // timer flushes the drag once and the dialog commits on close.
         state->fontDirty = true;
         state->app->rebuildFonts();
+        state->app->layoutForWindow();
         return 0;
     case WM_CTLCOLORSTATIC: {
         HDC dc = reinterpret_cast<HDC>(wParam);
@@ -3181,16 +3208,20 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                 SendMessageW(state->fullscreenAnnouncementTrack, TBM_GETPOS, 0, 0));
             const int spacing = static_cast<int>(
                 SendMessageW(state->spacingTrack, TBM_GETPOS, 0, 0));
+            const int gap = static_cast<int>(
+                SendMessageW(state->gapTrack, TBM_GETPOS, 0, 0));
             if (uiSize != state->app->uiFontSize ||
                 codeSize != state->app->codeFontSize ||
                 announcementSize != state->app->announcementFontSize ||
                 fullscreenAnnouncementSize != state->app->fullscreenAnnouncementFontSize ||
-                spacing != state->app->letterSpacing) {
+                spacing != state->app->letterSpacing ||
+                gap != state->app->actionButtonGap) {
                 state->app->uiFontSize = uiSize;
                 state->app->codeFontSize = codeSize;
                 state->app->announcementFontSize = announcementSize;
                 state->app->fullscreenAnnouncementFontSize = fullscreenAnnouncementSize;
                 state->app->letterSpacing = spacing;
+                state->app->actionButtonGap = gap;
                 state->fontDirty = true;
                 state->app->rebuildFonts();
             }
@@ -3209,7 +3240,7 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                  state->codeTrack, state->announcementValue,
                                  state->announcementTrack, state->fullscreenAnnouncementValue,
                                  state->fullscreenAnnouncementTrack, state->spacingValue,
-                                 state->spacingTrack}) {
+                                 state->spacingTrack, state->gapValue, state->gapTrack}) {
                 ShowWindow(control, state->fontOpen ? SW_SHOW : SW_HIDE);
             }
             RECT work{};
