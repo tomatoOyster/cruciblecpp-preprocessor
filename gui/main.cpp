@@ -1,6 +1,7 @@
 #include "GccDiscovery.h"
 #include "Preprocessor.h"
 #include "SettingsStore.h"
+#include "Sha256.h"
 #include "../src/Telemetry.h"
 
 #include <windows.h>
@@ -14,8 +15,11 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <cstring>
 #include <cwchar>
+#include <cwctype>
+#include <cctype>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -34,6 +38,7 @@ constexpr UINT kRunDoneMessage = WM_APP + 1;
 constexpr UINT kLayoutMessage = WM_APP + 2;
 constexpr UINT kAuxDoneMessage = WM_APP + 3;
 constexpr UINT kAnnouncementMessage = WM_APP + 4;
+constexpr UINT kUpdateAvailableMessage = WM_APP + 30;
 constexpr int kMaxDisplayBytes = 8 * 1024 * 1024;
 constexpr wchar_t kAnnouncementHost[] = L"hfsdr.cn";
 constexpr wchar_t kAnnouncementPath[] = L"/announcement.ini";
@@ -583,7 +588,7 @@ Announcement parseAnnouncement(const std::string& text) {
 
 std::string fetchAnnouncementText() {
     std::string result;
-    HINTERNET session = WinHttpOpen(L"CrucibleCpp/3.1.3",
+    HINTERNET session = WinHttpOpen(L"CrucibleCpp/3.1.4",
                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return result;
@@ -624,6 +629,214 @@ std::string fetchAnnouncementText() {
     WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session);
     return result;
+}
+
+struct UpdateInfo {
+    std::wstring version;
+    std::wstring url;
+    std::wstring sha256;
+    std::wstring notes;
+};
+
+std::string httpGetText(const std::wstring& host, const std::wstring& path) {
+    std::string result;
+    HINTERNET session = WinHttpOpen(
+        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return result;
+    WinHttpSetTimeouts(session, 4000, 4000, 4000, 8000);
+    HINTERNET connection = WinHttpConnect(session, host.c_str(),
+                                          INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!connection) {
+        WinHttpCloseHandle(session);
+        return result;
+    }
+    std::wstring requestPath = path;
+    requestPath += L"?ts=" + std::to_wstring(GetTickCount64());
+    HINTERNET request = WinHttpOpenRequest(
+        connection, L"GET", requestPath.c_str(), nullptr, WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (!request) {
+        WinHttpCloseHandle(connection);
+        WinHttpCloseHandle(session);
+        return result;
+    }
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect,
+                     sizeof(redirect));
+    if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(request, nullptr)) {
+        DWORD status = 0;
+        DWORD size = sizeof(status);
+        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
+                            WINHTTP_NO_HEADER_INDEX);
+        if (status == 200) {
+            char buffer[4096];
+            DWORD read = 0;
+            while (WinHttpReadData(request, buffer, sizeof(buffer), &read) && read > 0) {
+                result.append(buffer, read);
+                if (result.size() > 256 * 1024) break;
+            }
+        }
+    }
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return result;
+}
+
+std::wstring trimWide(std::wstring value) {
+    while (!value.empty() && (value.back() == L'\r' || value.back() == L'\n' ||
+                              value.back() == L' ' || value.back() == L'\t')) {
+        value.pop_back();
+    }
+    std::size_t first = 0;
+    while (first < value.size() &&
+           (value[first] == L' ' || value[first] == L'\t')) {
+        ++first;
+    }
+    return value.substr(first);
+}
+
+UpdateInfo parseUpdateManifest(const std::string& text) {
+    UpdateInfo info;
+    std::string line;
+    std::istringstream stream(text);
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        std::string key = line.substr(0, equals);
+        std::string value = line.substr(equals + 1);
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+        if (key == "version") info.version = trimWide(utf8ToWide(value));
+        else if (key == "url") info.url = trimWide(utf8ToWide(value));
+        else if (key == "sha256") info.sha256 = trimWide(utf8ToWide(value));
+        else if (key == "notes") info.notes = utf8ToWide(value);
+    }
+    return info;
+}
+
+bool versionIsNewer(const std::wstring& candidate, const std::wstring& current) {
+    auto parse = [](const std::wstring& text) {
+        std::vector<int> parts;
+        std::wstring number;
+        for (wchar_t ch : text) {
+            if (ch >= L'0' && ch <= L'9') number.push_back(ch);
+            else if (ch == L'.') {
+                parts.push_back(number.empty() ? 0 : std::stoi(number));
+                number.clear();
+            } else {
+                break;
+            }
+        }
+        if (!number.empty()) parts.push_back(std::stoi(number));
+        while (parts.size() < 3) parts.push_back(0);
+        return parts;
+    };
+    const auto left = parse(candidate);
+    const auto right = parse(current);
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (left[i] != right[i]) return left[i] > right[i];
+    }
+    return false;
+}
+
+std::wstring currentAppVersion() {
+    return L"3.1.4";
+}
+
+std::string sha256File(const std::wstring& path) {
+    std::ifstream file(std::filesystem::path(path), std::ios::binary);
+    if (!file) return {};
+    crucible::Sha256 hash;
+    char buffer[64 * 1024];
+    while (file) {
+        file.read(buffer, sizeof(buffer));
+        const auto count = file.gcount();
+        if (count > 0) hash.update(buffer, static_cast<std::size_t>(count));
+    }
+    return hash.hexDigest();
+}
+
+bool downloadUpdate(const std::wstring& url, const std::wstring& destination,
+                    std::atomic<int>* progress, std::atomic<bool>* cancel) {
+    URL_COMPONENTS components{};
+    components.dwStructSize = sizeof(components);
+    components.dwSchemeLength = static_cast<DWORD>(-1);
+    components.dwHostNameLength = static_cast<DWORD>(-1);
+    components.dwUrlPathLength = static_cast<DWORD>(-1);
+    components.dwExtraInfoLength = static_cast<DWORD>(-1);
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &components)) return false;
+    const std::wstring host(components.lpszHostName, components.dwHostNameLength);
+    std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
+    if (components.dwExtraInfoLength > 0) {
+        path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
+    }
+    HINTERNET session = WinHttpOpen(
+        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return false;
+    WinHttpSetTimeouts(session, 5000, 5000, 5000, 15000);
+    HINTERNET connection = WinHttpConnect(session, host.c_str(),
+                                          components.nPort, 0);
+    if (!connection) {
+        WinHttpCloseHandle(session);
+        return false;
+    }
+    HINTERNET request = WinHttpOpenRequest(
+        connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+    bool ok = false;
+    if (request) {
+        DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect,
+                         sizeof(redirect));
+        if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                               WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(request, nullptr)) {
+            DWORD status = 0;
+            DWORD size = sizeof(status);
+            WinHttpQueryHeaders(request,
+                                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
+                                WINHTTP_NO_HEADER_INDEX);
+            if (status == 200) {
+                DWORD total = 0;
+                DWORD totalSize = sizeof(total);
+                WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH |
+                                                 WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &total,
+                                    &totalSize, WINHTTP_NO_HEADER_INDEX);
+                std::ofstream out(std::filesystem::path(destination),
+                                  std::ios::binary | std::ios::trunc);
+                if (out) {
+                    char buffer[64 * 1024];
+                    DWORD read = 0;
+                    DWORD written = 0;
+                    while (WinHttpReadData(request, buffer, sizeof(buffer), &read) &&
+                           read > 0) {
+                        if (cancel && cancel->load()) break;
+                        out.write(buffer, read);
+                        written += read;
+                        if (progress && total > 0) {
+                            progress->store(static_cast<int>(
+                                std::min<DWORD>(99, written * 100 / total)));
+                        }
+                    }
+                    out.close();
+                    ok = !(cancel && cancel->load()) && out.good();
+                }
+            }
+        }
+        WinHttpCloseHandle(request);
+    }
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return ok;
 }
 
 struct ProcessResult {
@@ -768,6 +981,8 @@ struct ColorRegion {
 };
 
 struct AppState;
+struct UpdateInfo;
+void showUpdateDialog(AppState* app, const UpdateInfo& info);
 void startColorPickMode(AppState* app);
 void stopColorPickMode(AppState* app);
 void updateColorPickHover(AppState* app, POINT point);
@@ -844,6 +1059,7 @@ struct AppState {
     bool enableCompareGcc = true;
     bool settingsWritable = true;
     std::wstring telemetryId;
+    std::atomic<bool> updateCheckStarted{false};
     SettingsState* settingsState = nullptr;
     HWND colorOverlay = nullptr;
     bool colorPickMode = false;
@@ -1210,6 +1426,23 @@ struct AppState {
             announcement = parseAnnouncement(text);
             PostMessageW(window, kAnnouncementMessage, 0, 0);
         });
+    }
+
+    void checkForUpdates() {
+        if (updateCheckStarted.exchange(true)) return;
+        std::thread([this]() {
+            const std::string text = httpGetText(kAnnouncementHost, L"/updates/stable.ini");
+            const UpdateInfo info = parseUpdateManifest(text);
+            if (info.version.empty() ||
+                !versionIsNewer(info.version, currentAppVersion())) {
+                return;
+            }
+            auto* payload = new UpdateInfo(info);
+            if (!PostMessageW(window, kUpdateAvailableMessage, 0,
+                              reinterpret_cast<LPARAM>(payload))) {
+                delete payload;
+            }
+        }).detach();
     }
 
     void finishAnnouncement() {
@@ -1903,7 +2136,7 @@ struct AppState {
         SelectObject(dc, subtitleFont);
         SetTextColor(dc, RGB(143, 211, 201));
         RECT subtitle{72, 44, client.right - 20, 66};
-        DrawTextW(dc, L"GCC 13 / 14 / 15  ·  Windows x64  ·  v3.1.3", -1,
+        DrawTextW(dc, L"GCC 13 / 14 / 15  ·  Windows x64  ·  v3.1.4", -1,
                   &subtitle, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
         auto drawPanel = [&](const RECT& rect) {
@@ -2141,6 +2374,12 @@ struct AppState {
         case kAnnouncementMessage:
             finishAnnouncement();
             return 0;
+        case kUpdateAvailableMessage: {
+            std::unique_ptr<UpdateInfo> payload(
+                reinterpret_cast<UpdateInfo*>(lParam));
+            if (payload) showUpdateDialog(this, *payload);
+            return 0;
+        }
         case WM_DROPFILES: {
             HDROP drop = reinterpret_cast<HDROP>(wParam);
             wchar_t file[32768]{};
@@ -2204,6 +2443,337 @@ struct AppState {
     }
 };
 
+
+struct UpdateDialogState {
+    AppState* app = nullptr;
+    UpdateInfo info;
+    HWND window = nullptr;
+    HWND title = nullptr;
+    HWND current = nullptr;
+    HWND notes = nullptr;
+    HWND progress = nullptr;
+    HWND status = nullptr;
+    HWND update = nullptr;
+    HWND close = nullptr;
+    std::thread worker;
+    std::atomic<bool> cancel{false};
+    std::atomic<int> percent{0};
+};
+
+LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
+                                  LPARAM lParam) {
+    auto* state = reinterpret_cast<UpdateDialogState*>(
+        GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!state) {
+        if (message == WM_NCCREATE) {
+            auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            state = static_cast<UpdateDialogState*>(create->lpCreateParams);
+            state->window = window;
+            SetWindowLongPtrW(window, GWLP_USERDATA,
+                              reinterpret_cast<LONG_PTR>(state));
+        } else {
+            return DefWindowProcW(window, message, wParam, lParam);
+        }
+    }
+    switch (message) {
+    case WM_CREATE: {
+        state->title = CreateWindowExW(0, L"STATIC", L"发现新版本",
+                                       WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                       30, 28, 300, 34, window, nullptr,
+                                       state->app->instance, nullptr);
+        SendMessageW(state->title, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->titleFont), TRUE);
+        const std::wstring currentText =
+            L"当前版本 " + currentAppVersion() + L"   →   最新版本 " +
+            state->info.version;
+        state->current = CreateWindowExW(0, L"STATIC", currentText.c_str(),
+                                         WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                         30, 76, 400, 24, window, nullptr,
+                                         state->app->instance, nullptr);
+        state->notes = CreateWindowExW(0, L"STATIC", state->info.notes.c_str(),
+                                       WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                       30, 112, 400, 142, window, nullptr,
+                                       state->app->instance, nullptr);
+        state->progress = CreateWindowExW(0, PROGRESS_CLASSW, L"",
+                                          WS_CHILD | PBS_SMOOTH,
+                                          30, 274, 400, 16, window, nullptr,
+                                          state->app->instance, nullptr);
+        SendMessageW(state->progress, PBM_SETRANGE32, 0, 100);
+        state->status = CreateWindowExW(0, L"STATIC", L"点击下方按钮下载并安装更新。",
+                                        WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                        30, 302, 400, 24, window, nullptr,
+                                        state->app->instance, nullptr);
+        state->update = CreateWindowExW(0, L"BUTTON", L"更新",
+                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                        30, 370, 132, 40, window,
+                                        reinterpret_cast<HMENU>(3001),
+                                        state->app->instance, nullptr);
+        state->close = CreateWindowExW(0, L"BUTTON", L"稍后",
+                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                       174, 370, 100, 40, window,
+                                       reinterpret_cast<HMENU>(IDCANCEL),
+                                       state->app->instance, nullptr);
+        HWND x = CreateWindowExW(0, L"BUTTON", L"×",
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                 408, 10, 38, 32, window,
+                                 reinterpret_cast<HMENU>(IDCANCEL),
+                                 state->app->instance, nullptr);
+        SendMessageW(state->current, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(state->notes, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(state->status, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(state->update, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(state->close, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(x, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->subtitleFont), TRUE);
+        ShowWindow(state->progress, SW_HIDE);
+        SetTimer(window, 1, 200, nullptr);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wParam == 1) {
+            const int percent = state->percent.load();
+            SendMessageW(state->progress, PBM_SETPOS, static_cast<WPARAM>(percent), 0);
+            if (percent > 0) {
+                SetWindowTextW(state->status,
+                               (L"正在下载更新… " + std::to_wstring(percent) + L"%").c_str());
+            }
+            return 0;
+        }
+        break;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(window, &paint);
+        RECT client{};
+        GetClientRect(window, &client);
+        HBRUSH background = CreateSolidBrush(kPanel);
+        FillRect(dc, &client, background);
+        DeleteObject(background);
+        HPEN border = CreatePen(PS_SOLID, 1, kBorder);
+        HGDIOBJ oldPen = SelectObject(dc, border);
+        HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, 0, 0, client.right, client.bottom);
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(border);
+        EndPaint(window, &paint);
+        return 0;
+    }
+    case WM_CTLCOLORSTATIC: {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        SetBkMode(dc, OPAQUE);
+        SetBkColor(dc, kPanel);
+        SetTextColor(dc, kText);
+        return reinterpret_cast<LRESULT>(state->app->panelBrush);
+    }
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDCANCEL) {
+            state->cancel.store(true);
+            DestroyWindow(window);
+            return 0;
+        }
+        if (LOWORD(wParam) == 3001 && !state->worker.joinable()) {
+            SetWindowTextW(state->status, L"正在下载更新…");
+            EnableWindow(state->update, FALSE);
+            ShowWindow(state->progress, SW_SHOW);
+            state->worker = std::thread([state]() {
+                wchar_t localAppData[MAX_PATH * 2]{};
+                const DWORD length = GetEnvironmentVariableW(
+                    L"LOCALAPPDATA", localAppData,
+                    static_cast<DWORD>(std::size(localAppData)));
+                std::filesystem::path directory =
+                    length > 0 ? std::filesystem::path(localAppData) / L"CrucibleCpp" /
+                                     L"updates"
+                               : std::filesystem::temp_directory_path();
+                std::error_code ec;
+                std::filesystem::create_directories(directory, ec);
+                std::wstring safeVersion = state->info.version;
+                for (wchar_t& ch : safeVersion) {
+                    if (!(ch >= L'0' && ch <= L'9') && ch != L'.') ch = L'_';
+                }
+                const std::filesystem::path downloaded =
+                    directory / (L"cruciblecpp-gui-" + safeVersion + L".exe");
+                const bool downloadedOk =
+                    downloadUpdate(state->info.url, downloaded.wstring(),
+                                   &state->percent, &state->cancel);
+                if (!downloadedOk || state->cancel.load()) {
+                    PostMessageW(state->window, WM_APP + 31, 1, 0);
+                    return;
+                }
+                const std::string actual = sha256File(downloaded.wstring());
+                std::wstring expected = state->info.sha256;
+                std::transform(expected.begin(), expected.end(), expected.begin(),
+                               [](wchar_t ch) { return static_cast<wchar_t>(towlower(ch)); });
+                std::string actualLower = actual;
+                std::transform(actualLower.begin(), actualLower.end(), actualLower.begin(),
+                               [](char ch) { return static_cast<char>(tolower(ch)); });
+                if (actualLower.empty() ||
+                    actualLower != std::string(expected.begin(), expected.end())) {
+                    PostMessageW(state->window, WM_APP + 31, 2, 0);
+                    return;
+                }
+                wchar_t module[MAX_PATH * 2]{};
+                GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
+                const std::filesystem::path helper =
+                    directory / (L"CrucibleCppUpdater-" +
+                                 std::to_wstring(GetCurrentProcessId()) + L".exe");
+                if (!CopyFileW(module, helper.c_str(), FALSE)) {
+                    PostMessageW(state->window, WM_APP + 31, 3, 0);
+                    return;
+                }
+                std::wstring command = L"\"" + helper.wstring() +
+                                      L"\" --apply-update \"" + module +
+                                      L"\" \"" + downloaded.wstring() + L"\" " +
+                                      std::to_wstring(GetCurrentProcessId());
+                STARTUPINFOW startup{};
+                startup.cb = sizeof(startup);
+                startup.dwFlags = STARTF_USESHOWWINDOW;
+                startup.wShowWindow = SW_HIDE;
+                PROCESS_INFORMATION process{};
+                if (!CreateProcessW(helper.c_str(), command.data(), nullptr, nullptr,
+                                    FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                                    &startup, &process)) {
+                    PostMessageW(state->window, WM_APP + 31, 3, 0);
+                    return;
+                }
+                CloseHandle(process.hThread);
+                CloseHandle(process.hProcess);
+                PostMessageW(state->window, WM_APP + 31, 0, 0);
+            });
+            return 0;
+        }
+        break;
+    case WM_APP + 32:
+        SendMessageW(state->progress, PBM_SETPOS,
+                     static_cast<WPARAM>(state->percent.load()), 0);
+        if (state->percent.load() > 0) {
+            SetWindowTextW(state->status,
+                           (L"正在下载更新… " +
+                            std::to_wstring(state->percent.load()) + L"%").c_str());
+        }
+        return 0;
+    case WM_APP + 31:
+        if (state->worker.joinable()) state->worker.join();
+        if (wParam == 0) {
+            SetWindowTextW(state->status, L"更新已下载，正在重启…");
+            DestroyWindow(state->window);
+            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        EnableWindow(state->update, TRUE);
+        ShowWindow(state->progress, SW_HIDE);
+        SetWindowTextW(state->update, L"重试");
+        SetWindowTextW(state->status,
+                       wParam == 2 ? L"更新文件校验失败，请重试。"
+                                   : L"更新失败，请检查网络后重试。");
+        return 0;
+    case WM_KEYDOWN:
+        if (wParam == VK_ESCAPE) {
+            state->cancel.store(true);
+            DestroyWindow(window);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        state->cancel.store(true);
+        DestroyWindow(window);
+        return 0;
+    case WM_NCDESTROY:
+        KillTimer(window, 1);
+        state->cancel.store(true);
+        if (state->worker.joinable()) state->worker.join();
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        return 0;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void showUpdateDialog(AppState* app, const UpdateInfo& info) {
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW windowClass{};
+        windowClass.cbSize = sizeof(windowClass);
+        windowClass.lpfnWndProc = UpdateDialogProc;
+        windowClass.hInstance = app->instance;
+        windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        windowClass.hbrBackground = app->panelBrush;
+        windowClass.lpszClassName = L"CrucibleCppUpdateDialog";
+        if (!RegisterClassExW(&windowClass)) return;
+        registered = true;
+    }
+    UpdateDialogState state;
+    state.app = app;
+    state.info = info;
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int size = 460;
+    const int left = work.left + (work.right - work.left - size) / 2;
+    const int top = work.top + (work.bottom - work.top - size) / 2;
+    EnableWindow(app->window, FALSE);
+    HWND dialog = CreateWindowExW(
+        WS_EX_TOPMOST, L"CrucibleCppUpdateDialog", L"发现新版本",
+        WS_POPUP | WS_VISIBLE, left, top, size, size, app->window, nullptr,
+        app->instance, &state);
+    if (!dialog) {
+        EnableWindow(app->window, TRUE);
+        return;
+    }
+    UpdateWindow(dialog);
+    MSG message{};
+    while (IsWindow(dialog) && GetMessageW(&message, nullptr, 0, 0)) {
+        if (!IsDialogMessageW(dialog, &message)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    EnableWindow(app->window, TRUE);
+}
+
+int applyUpdateFiles(const std::wstring& target, const std::wstring& source,
+                     DWORD processId) {
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, processId);
+    if (process) {
+        WaitForSingleObject(process, 60000);
+        CloseHandle(process);
+    }
+    const std::wstring backup = target + L".old";
+    bool replaced = false;
+    for (int attempt = 0; attempt < 80 && !replaced; ++attempt) {
+        DeleteFileW(backup.c_str());
+        if (MoveFileExW(target.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            if (CopyFileW(source.c_str(), target.c_str(), FALSE)) {
+                replaced = true;
+            } else {
+                MoveFileExW(backup.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
+            }
+        }
+        if (!replaced) Sleep(250);
+    }
+    if (replaced) {
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        CreateProcessW(target.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
+                       nullptr, nullptr, &startup, &child);
+        if (child.hThread) CloseHandle(child.hThread);
+        if (child.hProcess) CloseHandle(child.hProcess);
+        return 0;
+    }
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child{};
+    CreateProcessW(target.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
+                   nullptr, nullptr, &startup, &child);
+    if (child.hThread) CloseHandle(child.hThread);
+    if (child.hProcess) CloseHandle(child.hProcess);
+    return 1;
+}
 
 struct OptionsState {
     AppState* app = nullptr;
@@ -3857,6 +4427,17 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+    int argumentCount = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
+    if (arguments && argumentCount >= 5 &&
+        std::wcscmp(arguments[1], L"--apply-update") == 0) {
+        const DWORD pid = static_cast<DWORD>(wcstoul(arguments[4], nullptr, 10));
+        const int result = applyUpdateFiles(arguments[2], arguments[3], pid);
+        LocalFree(arguments);
+        return result;
+    }
+    if (arguments) LocalFree(arguments);
+
     // Prefer per-monitor v2; otherwise Windows virtualizes GetClientRect on
     // high-DPI displays and the layout no longer matches the real window.
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -3997,6 +4578,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
 
     state.telemetryId = crucible::telemetry::anonymousId();
     crucible::telemetry::sendAsync(state.telemetryId, "launch", "gui");
+    state.checkForUpdates();
 
     if (!state.settingsWritable &&
         !(GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--run"))) {

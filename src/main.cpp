@@ -317,7 +317,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (arg == "--version") {
-            std::cout << "cruciblecpp-preprocessor 3.1.3\n";
+            std::cout << "cruciblecpp-preprocessor 3.1.4\n";
             return 0;
         }
         if (arg == "-o" || arg == "--output") {

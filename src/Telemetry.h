@@ -86,11 +86,11 @@ inline bool post(const std::wstring& id, const char* event, const char* product)
     }
     const std::string body =
         std::string("{\"id\":\"") + escapeJson(idUtf8) +
-        "\",\"event\":\"" + event + "\",\"version\":\"3.1.3\",\"platform\":\"windows-x64\",\"product\":\"" +
+        "\",\"event\":\"" + event + "\",\"version\":\"3.1.4\",\"platform\":\"windows-x64\",\"product\":\"" +
         product + "\"}";
 
     HINTERNET session = WinHttpOpen(
-        L"CrucibleCpp/3.1.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return false;
     WinHttpSetTimeouts(session, 2000, 2000, 2000, 2000);

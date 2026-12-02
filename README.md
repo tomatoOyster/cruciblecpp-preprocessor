@@ -1,7 +1,7 @@
 # CrucibleCpp Preprocessor
 
 <p align="center">
-  <a href="https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.3"><img alt="Release v3.1.3" src="https://img.shields.io/github/v/release/tomatoOyster/cruciblecpp-preprocessor?color=087f78&amp;label=release"></a>
+  <a href="https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.4"><img alt="Release v3.1.4" src="https://img.shields.io/github/v/release/tomatoOyster/cruciblecpp-preprocessor?color=087f78&amp;label=release"></a>
   <a href="LICENSE"><img alt="License: CC BY-NC 4.0" src="https://img.shields.io/badge/license-CC%20BY--NC%204.0-087f78.svg"></a>
   <a href="LICENSE-MIT"><img alt="Legacy license: MIT" src="https://img.shields.io/badge/legacy%20license-MIT-087f78.svg"></a>
   <a href="https://hfsdr.cn"><img alt="Website hfsdr.cn" src="https://img.shields.io/badge/website-hfsdr.cn-087f78.svg"></a>
@@ -15,9 +15,9 @@
   <img alt="No runtime dependencies" src="https://img.shields.io/badge/dependencies-0-073b3a.svg">
 </p>
 
-> **V3.1.3** — Windows x64 独立 C++ 预处理器，同时提供 CLI 和原生 Windows GUI；自动发现 PATH 中的 GCC 头文件目录，直接替代 `g++ -E` 的预处理步骤。
+> **V3.1.4** — Windows x64 独立 C++ 预处理器，同时提供 CLI 和原生 Windows GUI；自动发现 PATH 中的 GCC 头文件目录，直接替代 `g++ -E` 的预处理步骤。
 >
-> [下载 V3.1.3](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.3) · [GUI Windows x64](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-preprocessor-v3.1.3-win64-gui.zip) · [Changelog](CHANGELOG.md) · [License](LICENSE)
+> [下载 V3.1.4](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/tag/v3.1.4) · [GUI Windows x64](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.4/cruciblecpp-preprocessor-v3.1.4-win64-gui.zip) · [Changelog](CHANGELOG.md) · [License](LICENSE)
 >
 > 官网：[hfsdr.cn](https://hfsdr.cn) · [官网源码（MIT）](https://github.com/tomatoOyster/cruciblecpp-website)
 
@@ -64,9 +64,9 @@ cruciblecpp-gui.exe            原生 Win32 GUI
 
 ### 下载
 
-- [GUI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-preprocessor-v3.1.3-win64-gui.zip)
-- [GUI 独立 exe](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-gui.exe)
-- [CLI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.3/cruciblecpp-preprocessor-v3.1.3-win64.zip)
+- [GUI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.4/cruciblecpp-preprocessor-v3.1.4-win64-gui.zip)
+- [GUI 独立 exe](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.4/cruciblecpp-gui.exe)
+- [CLI Windows x64 压缩包](https://github.com/tomatoOyster/cruciblecpp-preprocessor/releases/download/v3.1.4/cruciblecpp-preprocessor-v3.1.4-win64.zip)
 
 ### GUI 功能
 
@@ -108,6 +108,16 @@ HKEY_CURRENT_USER\Software\CrucibleCpp\Settings
 GUI 已通过 manifest 固定为管理员权限启动。CLI 默认普通权限，只有显式执行 `elevate` / `--elevate` 才重新以管理员身份启动。
 
 如果启动时提示无法写入设置缓存，或重置提示权限不足，请先检查安全软件（如火绒、联想电脑管家等）是否拦截了本程序对 `%APPDATA%` 和 `HKEY_CURRENT_USER\Software\CrucibleCpp` 的访问，并把 `cruciblecpp-gui.exe` 加入信任列表。
+
+### 自动更新
+
+GUI 启动后会异步检查 `https://hfsdr.cn/updates/stable.ini`。发现新版本时弹出正方形“发现新版本”窗口，显示当前版本、最新版本和更新说明；点击“更新”后自动下载 GUI exe、校验 SHA-256、创建临时更新器、等待主程序退出、替换 exe 并重启。
+
+- 右上角有关闭按钮
+- 下载显示进度
+- 校验失败会删除无效文件并要求重试
+- 更新过程需要 GUI 已有的管理员权限
+- 更新失败会保留旧版本并重启
 
 ### 匿名使用统计
 
