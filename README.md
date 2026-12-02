@@ -834,7 +834,6 @@ python tests\\realworld\\run_realworld.py `
 - 支持 `-finput-charset` / `-fexec-charset` 的常用值：`UTF-8`、`UTF-16`、`UTF-16LE/BE`、`GBK`/`CP936`、`CP1252`、`ISO-8859-1`、`ASCII`、`CP<n>`。`-fexec-charset` 影响 `#if` 字符常量；GCC `-E` 对普通字符串字面量保留源码拼写，CrucibleCpp 也保持一致，不在预处理阶段转码 `.i` 中的字符串。
 - 支持 `-funsigned-char` / `-fsigned-char`；`-funsigned-char` 同时定义 `__CHAR_UNSIGNED__`。
 - `#if` 字符常量的边界行为已按 GCC 15.2 / Windows x64 对齐：`u8` 多字节报 error 但仍取最后一个 UTF-8 code unit；`L` 非 BMP 报 warning 并取低 surrogate；`u` 非 BMP 报 error 并取低 surrogate；`\x` 超出目标宽度报 warning 并使用低位。
-- 引号和尖括号 include 都支持 Windows 反斜杠路径；`#include /*comment*/ <...>` 这类“注释夹在关键字和 header name 之间”的组合仍是边界。
 - depfile 记录实际处理的 quote/angle include，也记录 `__has_include` / `__has_include_next` 找到的探测头文件，与 GCC `-MD` 一致。
 - `#pragma GCC system_header` 和来自 `-isystem` 的头会抑制普通警告；`-Wsystem-headers` 可重新显示。`#pragma GCC diagnostic push/pop/ignored/warning/error` 已维护独立诊断状态。
 - 已支持 `#pragma GCC poison`（含 poisoned note）、`#pragma GCC dependency`（缺失文件 fatal、过期 warning）、`#pragma GCC target/optimize/visibility` 透传；`#pragma GCC poison/dependency` 不写入 `.i`。

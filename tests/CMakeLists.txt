@@ -45,6 +45,7 @@ endif()
 
 add_compile_case(simple test_simple.cpp)
 add_compile_case(embed_base64 test_embed_base64.cpp)
+add_compile_case(include_comment test_include_comment.cpp)
 add_compile_case(function_macro test_function_macro.cpp)
 add_compile_case(conditional test_conditional.cpp)
 add_compile_case(include test_include/main.h)

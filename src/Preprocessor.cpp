@@ -2195,6 +2195,11 @@ bool Preprocessor::processInclude(const std::vector<Token>& line,
         }
     }
 
+    if (!rawParsed) {
+        while (index < line.size() && line[index].isTrivia()) {
+            ++index;
+        }
+    }
     if (rawParsed) {
         // name/angled already set
     } else if (line[index].kind == TokenKind::HeaderName) {
@@ -2233,6 +2238,9 @@ bool Preprocessor::processInclude(const std::vector<Token>& line,
         index = line.size();
     }
 
+    while (index < line.size() && line[index].isTrivia()) {
+        ++index;
+    }
     if (index < line.size()) {
         diagnostics_.warning(loc, "extra tokens at end of '#include' directive",
                              "-Wextra-tokens");

@@ -6,6 +6,7 @@
 
 - `#embed` 现在支持 GCC `gnu::base64("...")` 输入语法，包括相邻字符串拼接、`prefix`、`suffix`、`if_empty` 和 `__has_embed`；空 base64 数据按空资源处理。
 - 新增 `tests/test_embed_base64.cpp` 回归测试。
+- 修复 `#include` 在指令关键字和 header name 之间夹注释时的解析；新增 `tests/test_include_comment.cpp`。
 
 ## V3.1.4 — 2026-12-02
 
