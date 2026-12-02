@@ -422,6 +422,7 @@ body[data-theme="white"] .version-row .bar { background:#eeeeee; }
 body[data-theme="white"] .version-row .bar i { background:#111111; }
 body[data-theme="white"] .online-row .dot, body[data-theme="white"] .live i { background:#111111; box-shadow:none; animation:none; }
 body[data-theme="white"] .pill, body[data-theme="white"] .pill.on, body[data-theme="white"] .pill.gold { color:#111111; border-color:#cccccc; background:#ffffff; }
+body[data-theme="white"] .filters button.active { background:#111111; color:#ffffff; border-color:#111111; }
 body[data-theme="white"] .policy-banner { border-color:#dddddd; background:#fafafa; }
 body[data-theme="white"] .policy-banner b, body[data-theme="white"] .fb-meta, body[data-theme="white"] .kpi .s { color:#555555; }
 body[data-theme="white"] .drawer { background:#ffffff; border-left-color:#dddddd; }
