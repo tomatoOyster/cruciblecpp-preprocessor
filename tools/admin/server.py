@@ -24,6 +24,8 @@ CONFIG_PATH = '/etc/cruciblecpp-admin/config.json'
 DB_PATH = '/var/lib/cruciblecpp-admin/telemetry.db'
 ANNOUNCEMENT_PATH = '/www/wwwroot/hfsdr.cn/announcement.ini'
 POLICY_PATH = '/www/wwwroot/hfsdr.cn/updates/policy.ini'
+ANNOUNCEMENT_BACKUP = '/var/lib/cruciblecpp-admin/announcement.ini.bak'
+POLICY_BACKUP = '/var/lib/cruciblecpp-admin/policy.ini.bak'
 START_TIME = int(time.time())
 PROJECT = 'CrucibleCpp'
 ONLINE_SECONDS = 300
@@ -78,6 +80,10 @@ def init_db():
         version TEXT,
         platform TEXT,
         status TEXT NOT NULL DEFAULT 'new'
+    )''')
+    connection.execute('''CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        expires INTEGER NOT NULL
     )''')
     try:
         connection.execute("ALTER TABLE feedback ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
@@ -140,7 +146,7 @@ def write_announcement(data):
     for key in ('enabled', 'id', 'title', 'body', 'link', 'link_text'):
         lines.append(key + '=' + _ini_escape(data.get(key, '')))
     content = '\n'.join(lines) + '\n'
-    backup = ANNOUNCEMENT_PATH + '.bak'
+    backup = ANNOUNCEMENT_BACKUP
     try:
         if os.path.exists(ANNOUNCEMENT_PATH):
             with open(ANNOUNCEMENT_PATH, 'r', encoding='utf-8') as source:
@@ -185,7 +191,7 @@ def write_policy(data):
     for key in POLICY_KEYS:
         lines.append(key + '=' + _ini_escape(data.get(key, '')))
     content = '\n'.join(lines) + '\n'
-    backup = POLICY_PATH + '.bak'
+    backup = POLICY_BACKUP
     try:
         if os.path.exists(POLICY_PATH):
             with open(POLICY_PATH, 'r', encoding='utf-8') as source:
@@ -250,19 +256,29 @@ def current_session(handler):
     if not token:
         return None
     with DB_LOCK:
-        session = SESSIONS.get(token)
-        if not session:
+        connection = db_connect()
+        row = connection.execute(
+            'SELECT token, expires FROM sessions WHERE token=?', (token,)).fetchone()
+        if not row or row['expires'] < time.time():
+            if row:
+                connection.execute('DELETE FROM sessions WHERE token=?', (token,))
+                connection.commit()
+            connection.close()
             return None
-        if session['expires'] < time.time():
-            SESSIONS.pop(token, None)
-            return None
-        return session
+        connection.close()
+        return {'expires': row['expires']}
 
 
 def create_session():
     token = binascii.hexlify(os.urandom(32)).decode('ascii')
+    expires = int(time.time()) + SESSION_SECONDS
     with DB_LOCK:
-        SESSIONS[token] = {'expires': time.time() + SESSION_SECONDS}
+        connection = db_connect()
+        connection.execute('DELETE FROM sessions WHERE expires < ?', (int(time.time()),))
+        connection.execute('INSERT INTO sessions (token, expires) VALUES (?, ?)',
+                           (token, expires))
+        connection.commit()
+        connection.close()
     return token
 
 
@@ -270,7 +286,10 @@ def drop_session(handler):
     token = parse_cookie(handler)
     if token:
         with DB_LOCK:
-            SESSIONS.pop(token, None)
+            connection = db_connect()
+            connection.execute('DELETE FROM sessions WHERE token=?', (token,))
+            connection.commit()
+            connection.close()
 
 
 def send(handler, status, body, content_type='text/html; charset=utf-8', headers=None):
