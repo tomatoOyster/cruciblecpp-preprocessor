@@ -1066,6 +1066,7 @@ struct AppState {
     bool alwaysShowAnnouncement = true;
     bool enableCompareGcc = true;
     bool autoUpdateCheck = true;
+    bool updateTestCheck = false;
     bool settingsWritable = true;
     std::wstring telemetryId;
     std::atomic<bool> updateCheckStarted{false};
@@ -1457,26 +1458,36 @@ struct AppState {
                 result.ok = !result.text.empty();
                 return result;
             };
-            auto githubFuture = std::async(std::launch::async, [fetchSource]() {
-                return fetchSource(L"raw.githubusercontent.com",
-                                   L"/tomatoOyster/cruciblecpp-preprocessor/main/updates/stable.ini");
-            });
-            auto serverFuture = std::async(std::launch::async, [fetchSource]() {
-                return fetchSource(kAnnouncementHost, L"/updates/stable.ini");
-            });
-            auto github = githubFuture.get();
-            auto server = serverFuture.get();
-            const std::string* selected = nullptr;
-            if (github.ok && server.ok) {
-                selected = github.milliseconds < server.milliseconds ? &github.text
-                                                                     : &server.text;
-            } else if (github.ok) {
-                selected = &github.text;
-            } else if (server.ok) {
-                selected = &server.text;
+            std::string selectedText;
+            bool hasSelection = false;
+            if (updateTestCheck) {
+                selectedText = httpGetText(kAnnouncementHost, L"/updates/test.ini");
+                hasSelection = !selectedText.empty();
+            } else {
+                auto githubFuture = std::async(std::launch::async, [fetchSource]() {
+                    return fetchSource(L"raw.githubusercontent.com",
+                                       L"/tomatoOyster/cruciblecpp-preprocessor/main/updates/stable.ini");
+                });
+                auto serverFuture = std::async(std::launch::async, [fetchSource]() {
+                    return fetchSource(kAnnouncementHost, L"/updates/stable.ini");
+                });
+                auto github = githubFuture.get();
+                auto server = serverFuture.get();
+                if (github.ok && server.ok) {
+                    selectedText = github.milliseconds < server.milliseconds
+                                       ? github.text
+                                       : server.text;
+                    hasSelection = true;
+                } else if (github.ok) {
+                    selectedText = github.text;
+                    hasSelection = true;
+                } else if (server.ok) {
+                    selectedText = server.text;
+                    hasSelection = true;
+                }
             }
-            if (!selected) return;
-            const UpdateInfo info = parseUpdateManifest(*selected);
+            if (!hasSelection) return;
+            const UpdateInfo info = parseUpdateManifest(selectedText);
             if (info.version.empty() ||
                 !versionIsNewer(info.version, currentAppVersion())) {
                 return;
@@ -4672,6 +4683,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         }
     }
 
+    state.updateTestCheck =
+        GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--update-test");
     state.telemetryId = crucible::telemetry::anonymousId();
     crucible::telemetry::sendAsync(state.telemetryId, "launch", "gui");
     state.checkForUpdates();
