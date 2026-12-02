@@ -401,6 +401,36 @@ body[data-theme="ember"] { --bg:#170b08; --bg2:#24100b; --panel:#2a120c; --panel
 body[data-theme="violet"] { --bg:#0d0817; --bg2:#160c24; --panel:#1b102b; --panel2:#241437; --line:rgba(180,140,255,.19); --text:#f7f0ff; --muted:#b4a1c9; --accent:#b88cff; --accent2:#6ee7ff; --gold:#f7c6ff; }
 body[data-theme="forest"] { --bg:#07140c; --bg2:#0a1d12; --panel:#0c2417; --panel2:#10301f; --line:rgba(184,242,94,.18); --text:#f0faea; --muted:#9db7a1; --accent:#b8f25e; --accent2:#4ce0b8; --gold:#f2c75c; }
 body[data-theme="light"] { --bg:#eef5f1; --bg2:#f7fbf8; --panel:#ffffff; --panel2:#e8f1ec; --line:rgba(7,59,58,.14); --text:#0b2b26; --muted:#5c756e; --accent:#087f78; --accent2:#6b9f3f; --gold:#a06a00; }
+body[data-theme="white"] { --bg:#ffffff; --bg2:#ffffff; --panel:#ffffff; --panel2:#fafafa; --line:#dddddd; --text:#111111; --muted:#666666; --accent:#111111; --accent2:#777777; --gold:#111111; --danger:#111111; background:#ffffff; }
+body[data-theme="white"] .sidebar { background:#ffffff; border-right-color:#dddddd; }
+body[data-theme="white"] .topbar { background:#ffffff; border-bottom-color:#dddddd; }
+body[data-theme="white"] .kpi, body[data-theme="white"] .panel { background:#ffffff; box-shadow:none; }
+body[data-theme="white"] .kpi:after { background:transparent; }
+body[data-theme="white"] .logo { background:#ffffff; color:#111111; border:1px solid #111111; box-shadow:none; }
+body[data-theme="white"] .nav button.active { color:#111111; background:#f1f1f1; border:1px solid #dddddd; }
+body[data-theme="white"] .nav button.active .ico { opacity:1; }
+body[data-theme="white"] .btn, body[data-theme="white"] .logout, body[data-theme="white"] .theme-select { background:#ffffff; color:#111111; border-color:#cccccc; }
+body[data-theme="white"] .btn.primary { background:#ffffff; color:#111111; border:1px solid #111111; font-weight:700; }
+body[data-theme="white"] .btn:hover { border-color:#111111; color:#111111; }
+body[data-theme="white"] .btn.danger { color:#111111; }
+body[data-theme="white"] .toolbar input, body[data-theme="white"] .toolbar select, body[data-theme="white"] .form-body input[type=text], body[data-theme="white"] .form-body input:not([type]), body[data-theme="white"] .form-body textarea { background:#ffffff; color:#111111; border-color:#cccccc; }
+body[data-theme="white"] .form-body input:focus, body[data-theme="white"] .form-body textarea:focus, body[data-theme="white"] .toolbar input:focus { border-color:#111111; box-shadow:none; }
+body[data-theme="white"] th { background:#fafafa; color:#555555; }
+body[data-theme="white"] tr:hover td { background:#fafafa; }
+body[data-theme="white"] .fb, body[data-theme="white"] .online-row, body[data-theme="white"] .event-row, body[data-theme="white"] .system-row { border-color:#eeeeee; }
+body[data-theme="white"] .version-row .bar { background:#eeeeee; }
+body[data-theme="white"] .version-row .bar i { background:#111111; }
+body[data-theme="white"] .online-row .dot, body[data-theme="white"] .live i { background:#111111; box-shadow:none; animation:none; }
+body[data-theme="white"] .pill, body[data-theme="white"] .pill.on, body[data-theme="white"] .pill.gold { color:#111111; border-color:#cccccc; background:#ffffff; }
+body[data-theme="white"] .policy-banner { border-color:#dddddd; background:#fafafa; }
+body[data-theme="white"] .policy-banner b, body[data-theme="white"] .fb-meta, body[data-theme="white"] .kpi .s { color:#555555; }
+body[data-theme="white"] .drawer { background:#ffffff; border-left-color:#dddddd; }
+body[data-theme="white"] .drawer-head { border-bottom-color:#dddddd; }
+body[data-theme="white"] .detail-cell { background:#ffffff; border-color:#dddddd; }
+body[data-theme="white"] .drawer-fb { border-color:#dddddd; }
+body[data-theme="white"] .toast { background:#ffffff; color:#111111; border-color:#cccccc; box-shadow:0 10px 30px rgba(0,0,0,.12); }
+body[data-theme="white"] .theme-select option { background:#ffffff; color:#111111; }
+body[data-theme="white"] .chart-legend i { background:#111111 !important; }
 body[data-theme="light"] .sidebar { background:linear-gradient(180deg,#e5f1eb,#dcebe4); }
 body[data-theme="light"] .topbar { background:rgba(247,251,248,.8); }
 body[data-theme="light"] .kpi, body[data-theme="light"] .panel { background:linear-gradient(145deg,#ffffff,#f2f8f4); }
@@ -626,6 +656,7 @@ td.muted { color:var(--muted); white-space:nowrap; }
           <option value="violet">Violet</option>
           <option value="forest">Forest</option>
           <option value="light">Light</option>
+          <option value="white">纯白</option>
         </select>
         <a class="logout" href="/admin/logout">退出</a>
       </div>
