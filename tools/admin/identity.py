@@ -208,8 +208,9 @@ def review(connection, request_id, approve, note=''):
         connection.execute('UPDATE identities SET user_id=?, updated_at=? WHERE device_hash=?',
                            (new_id, now, request['device_hash']))
     connection.execute(
-        'UPDATE id_requests SET status=?, reviewed_at=?, note=? WHERE id=?',
-        ('approved' if approve else 'rejected', now, (note or '')[:500], request_id))
+        'UPDATE id_requests SET status=?, reviewed_at=?, note=?, user_id=? WHERE id=?',
+        ('approved' if approve else 'rejected', now, (note or '')[:500],
+         new_id if approve else request['user_id'], request_id))
     connection.commit()
     return {'approved': bool(approve), 'new_id': new_id if approve else request['user_id']}
 
