@@ -24,6 +24,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
+#include <future>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -1057,6 +1059,7 @@ struct AppState {
     bool agreementAccepted = false;
     bool alwaysShowAnnouncement = true;
     bool enableCompareGcc = true;
+    bool autoUpdateCheck = true;
     bool settingsWritable = true;
     std::wstring telemetryId;
     std::atomic<bool> updateCheckStarted{false};
@@ -1429,10 +1432,45 @@ struct AppState {
     }
 
     void checkForUpdates() {
+        if (!autoUpdateCheck) return;
         if (updateCheckStarted.exchange(true)) return;
         std::thread([this]() {
-            const std::string text = httpGetText(kAnnouncementHost, L"/updates/stable.ini");
-            const UpdateInfo info = parseUpdateManifest(text);
+            auto fetchSource = [](const std::wstring& host,
+                                  const std::wstring& path) {
+                const auto started = std::chrono::steady_clock::now();
+                std::string text = httpGetText(host, path);
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+                struct Result {
+                    std::string text;
+                    long long milliseconds = 0;
+                    bool ok = false;
+                } result;
+                result.text = std::move(text);
+                result.milliseconds = elapsed;
+                result.ok = !result.text.empty();
+                return result;
+            };
+            auto githubFuture = std::async(std::launch::async, [fetchSource]() {
+                return fetchSource(L"raw.githubusercontent.com",
+                                   L"/tomatoOyster/cruciblecpp-preprocessor/main/updates/stable.ini");
+            });
+            auto serverFuture = std::async(std::launch::async, [fetchSource]() {
+                return fetchSource(kAnnouncementHost, L"/updates/stable.ini");
+            });
+            auto github = githubFuture.get();
+            auto server = serverFuture.get();
+            const std::string* selected = nullptr;
+            if (github.ok && server.ok) {
+                selected = github.milliseconds < server.milliseconds ? &github.text
+                                                                     : &server.text;
+            } else if (github.ok) {
+                selected = &github.text;
+            } else if (server.ok) {
+                selected = &server.text;
+            }
+            if (!selected) return;
+            const UpdateInfo info = parseUpdateManifest(*selected);
             if (info.version.empty() ||
                 !versionIsNewer(info.version, currentAppVersion())) {
                 return;
@@ -1711,6 +1749,7 @@ struct AppState {
                             settings.get(L"agreementVersion") == L"3";
         alwaysShowAnnouncement = settings.flag(L"alwaysShowAnnouncement", true);
         enableCompareGcc = settings.flag(L"enableCompareGcc", true);
+        autoUpdateCheck = settings.flag(L"autoUpdateCheck", true);
         uiFontSize = std::clamp(settings.number(L"uiFontSize", 13), 10, 26);
         codeFontSize = std::clamp(settings.number(L"codeFontSize", 15), 10, 28);
         announcementFontSize = std::clamp(settings.number(L"announcementFontSize", 13), 10, 30);
@@ -1759,6 +1798,7 @@ struct AppState {
         settings.set(L"keepComments", keepComments ? L"1" : L"0");
         settings.set(L"alwaysShowAnnouncement", alwaysShowAnnouncement ? L"1" : L"0");
         settings.set(L"enableCompareGcc", enableCompareGcc ? L"1" : L"0");
+        settings.set(L"autoUpdateCheck", autoUpdateCheck ? L"1" : L"0");
         settings.set(L"uiFontSize", std::to_wstring(uiFontSize));
         settings.set(L"codeFontSize", std::to_wstring(codeFontSize));
         settings.set(L"announcementFontSize", std::to_wstring(announcementFontSize));
@@ -2963,7 +3003,7 @@ void showOptionsDialog(AppState* app) {
     RECT parent{};
     GetWindowRect(app->window, &parent);
     const int width = 520;
-    const int height = 430;
+    const int height = 460;
     EnableWindow(app->window, FALSE);
     HWND dialog = CreateWindowExW(
         WS_EX_DLGMODALFRAME, L"CrucibleCppOptionsWindow", L"CrucibleCpp 选项",
@@ -3414,6 +3454,7 @@ struct SettingsState {
     HWND window = nullptr;
     HWND announcement = nullptr;
     HWND compare = nullptr;
+    HWND autoUpdate = nullptr;
     HWND fontHeader = nullptr;
     HWND colorHeader = nullptr;
     HWND uiValue = nullptr;
@@ -3470,7 +3511,7 @@ void updateFontLabels(SettingsState* state) {
 }
 
 int settingsExpandedHeight(const SettingsState* state) {
-    int height = 430;
+    int height = 460;
     if (state->fontOpen) height += 230;
     if (state->colorOpen) height += 360;
     return height;
@@ -3480,7 +3521,7 @@ void layoutSettings(SettingsState* state, int width, int height) {
     if (!state || !state->window) return;
     const int margin = 22;
     const int row = 36;
-    int y = 122;
+    int y = 152;
     MoveWindow(state->fontHeader, margin, y, width - 2 * margin, 34, TRUE);
     y += row;
     if (state->fontOpen) {
@@ -3701,6 +3742,8 @@ void commitSettings(SettingsState* state) {
         SendMessageW(state->announcement, BM_GETCHECK, 0, 0) == BST_CHECKED;
     state->app->enableCompareGcc =
         SendMessageW(state->compare, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    state->app->autoUpdateCheck =
+        SendMessageW(state->autoUpdate, BM_GETCHECK, 0, 0) == BST_CHECKED;
     state->app->uiFontSize = static_cast<int>(
         SendMessageW(state->uiTrack, TBM_GETPOS, 0, 0));
     state->app->codeFontSize = static_cast<int>(
@@ -3747,14 +3790,18 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                          checkStyle, 22, 88, 520, 26, window,
                                          reinterpret_cast<HMENU>(3002),
                                          state->app->instance, nullptr);
+        state->autoUpdate = CreateWindowExW(0, L"BUTTON", L"开启自动版本检查",
+                                             checkStyle, 22, 118, 520, 26, window,
+                                             reinterpret_cast<HMENU>(3004),
+                                             state->app->instance, nullptr);
         state->fontHeader = CreateWindowExW(0, L"BUTTON", L"▶  字体与间距",
                                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                            22, 122, 600, 34, window,
+                                            22, 152, 600, 34, window,
                                             reinterpret_cast<HMENU>(4001), state->app->instance,
                                             nullptr);
         state->colorHeader = CreateWindowExW(0, L"BUTTON", L"▶  颜色与调色盘",
                                              WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                             22, 158, 600, 34, window,
+                                             22, 188, 600, 34, window,
                                              reinterpret_cast<HMENU>(4002), state->app->instance,
                                              nullptr);
         state->uiValue = CreateWindowExW(0, L"STATIC", L"", labelStyle,
@@ -3864,6 +3911,8 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                      state->app->alwaysShowAnnouncement ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(state->compare, BM_SETCHECK,
                      state->app->enableCompareGcc ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(state->autoUpdate, BM_SETCHECK,
+                     state->app->autoUpdateCheck ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(state->uiTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 26));
         SendMessageW(state->codeTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 28));
         SendMessageW(state->announcementTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 26));
