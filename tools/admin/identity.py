@@ -4,6 +4,7 @@ Python 3.5 compatible. This module only uses the existing SQLite database and
 never exposes the device fingerprint to the admin frontend.
 """
 import binascii
+import calendar
 import os
 import re
 import time
@@ -19,6 +20,7 @@ def init(connection):
         user_id TEXT NOT NULL UNIQUE,
         username TEXT,
         username_key TEXT UNIQUE,
+        username_changed_at INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
     )''')
@@ -31,15 +33,20 @@ def init(connection):
         reviewed_at INTEGER,
         note TEXT
     )''')
+    try:
+        connection.execute('ALTER TABLE identities ADD COLUMN username_changed_at INTEGER')
+    except Exception:
+        pass
     connection.execute('CREATE INDEX IF NOT EXISTS idx_id_requests_device ON id_requests(device_hash, requested_at)')
     connection.execute('CREATE INDEX IF NOT EXISTS idx_id_requests_status ON id_requests(status, requested_at)')
     connection.commit()
 
 
 def _day_start(stamp):
-    local = time.localtime(stamp)
-    return int(time.mktime((local.tm_year, local.tm_mon, local.tm_mday,
-                            0, 0, 0, 0, 0, -1)))
+    # Daily limits follow China Standard Time (UTC+8), not the server clock.
+    local = time.gmtime(stamp + 8 * 3600)
+    return int(calendar.timegm((local.tm_year, local.tm_mon, local.tm_mday,
+                                0, 0, 0, 0, 0, 0))) - 8 * 3600
 
 
 def _new_id(connection):
@@ -102,8 +109,8 @@ def sync(connection, device, candidate_id, username):
         if connection.execute('SELECT 1 FROM identities WHERE user_id=?', (official,)).fetchone():
             official = _new_id(connection)
         connection.execute(
-            'INSERT INTO identities (device_hash, user_id, username, username_key, created_at, updated_at) '
-            'VALUES (?, ?, NULL, NULL, ?, ?)', (device, official, stamp, stamp))
+            'INSERT INTO identities (device_hash, user_id, username, username_key, username_changed_at, created_at, updated_at) '
+            'VALUES (?, ?, NULL, NULL, NULL, ?, ?)', (device, official, stamp, stamp))
         row = _identity_row(connection, device)
     if username is not None:
         set_username(connection, device, username)
@@ -129,9 +136,16 @@ def set_username(connection, device, username):
             (key, device)).fetchone()
         if other:
             raise ValueError('用户名已被使用')
+    current = row['username'] or ''
+    now = int(time.time())
+    changed_at = row['username_changed_at']
+    if value != current:
+        if changed_at and changed_at >= _day_start(now):
+            raise ValueError('用户名今天已经修改过，请明天再试')
+        changed_at = now
     connection.execute(
-        'UPDATE identities SET username=?, username_key=?, updated_at=? WHERE device_hash=?',
-        (value or None, key, int(time.time()), device))
+        'UPDATE identities SET username=?, username_key=?, username_changed_at=?, updated_at=? WHERE device_hash=?',
+        (value or None, key, changed_at, now, device))
     connection.commit()
     return _response(connection, _identity_row(connection, device))
 
