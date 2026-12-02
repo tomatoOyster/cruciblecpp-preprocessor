@@ -735,11 +735,27 @@ struct IdentityResult {
     std::string error;
 };
 
+std::size_t jsonValueStart(const std::string& text, const std::string& key) {
+    const std::string marker = "\"" + key + "\"";
+    const auto keyPos = text.find(marker);
+    if (keyPos == std::string::npos) return std::string::npos;
+    const auto colon = text.find(':', keyPos + marker.size());
+    if (colon == std::string::npos) return std::string::npos;
+    std::size_t pos = colon + 1;
+    while (pos < text.size() &&
+           (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' ||
+            text[pos] == '\n')) {
+        ++pos;
+    }
+    return pos;
+}
+
 std::string jsonStringValue(const std::string& text, const std::string& key) {
-    const std::string marker = "\"" + key + "\":\"";
-    const auto start = text.find(marker);
-    if (start == std::string::npos) return {};
-    std::size_t pos = start + marker.size();
+    std::size_t pos = jsonValueStart(text, key);
+    if (pos == std::string::npos || pos >= text.size() || text[pos] != '"') {
+        return {};
+    }
+    ++pos;
     std::string result;
     while (pos < text.size()) {
         char ch = text[pos++];
@@ -759,11 +775,8 @@ std::string jsonStringValue(const std::string& text, const std::string& key) {
 }
 
 long long jsonNumberValue(const std::string& text, const std::string& key) {
-    const std::string marker = "\"" + key + "\":";
-    const auto start = text.find(marker);
-    if (start == std::string::npos) return 0;
-    std::size_t pos = start + marker.size();
-    while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t')) ++pos;
+    std::size_t pos = jsonValueStart(text, key);
+    if (pos == std::string::npos || pos >= text.size()) return 0;
     long long value = 0;
     while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
         value = value * 10 + (text[pos] - '0');
@@ -771,7 +784,6 @@ long long jsonNumberValue(const std::string& text, const std::string& key) {
     }
     return value;
 }
-
 std::string postIdentityJson(const wchar_t* path, const std::string& body) {
     HINTERNET session = WinHttpOpen(
         L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,

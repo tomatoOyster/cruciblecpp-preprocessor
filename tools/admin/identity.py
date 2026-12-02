@@ -306,6 +306,8 @@ def set_ban(connection, user_id, scope, until, reason):
     if row is None:
         raise ValueError('用户不存在或尚未绑定身份')
     now = int(time.time())
+    if scope != 'none' and until and int(until) <= now:
+        raise ValueError('解封时间必须晚于当前时间；留空表示永久封禁')
     if scope == 'none':
         connection.execute(
             'UPDATE identities SET ban_scope=?, ban_reason=NULL, ban_until=NULL, banned_at=NULL, updated_at=? WHERE device_hash=?',

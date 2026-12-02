@@ -315,7 +315,7 @@ def send(handler, status, body, content_type='text/html; charset=utf-8', headers
 
 def json_response(handler, status, payload):
     return send(handler, status,
-                json.dumps(payload, ensure_ascii=False),
+                json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
                 'application/json; charset=utf-8')
 
 
@@ -1049,6 +1049,10 @@ async function openUser(id) {
       const until = untilValue ? Math.floor(new Date(untilValue).getTime() / 1000) : 0;
       const reason = $('#banReason').value.trim();
       if (scope !== 'none' && !reason) { $('#adminStatus').textContent = '请填写封禁原因'; return; }
+      if (scope !== 'none' && untilValue && until <= Math.floor(Date.now() / 1000)) {
+        $('#adminStatus').textContent = '解封时间必须晚于当前时间；留空表示永久封禁';
+        return;
+      }
       try {
         await api('/admin/api/ban', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({user_id:id, scope:scope, until:until, reason:reason})});
         toast(scope === 'none' ? '已解除封禁' : '封禁已保存');
