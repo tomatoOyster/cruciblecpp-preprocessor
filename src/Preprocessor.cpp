@@ -263,6 +263,8 @@ struct EmbedSpec {
     std::vector<Token> prefix;
     std::vector<Token> suffix;
     std::vector<Token> ifEmpty;
+    bool base64 = false;
+    std::string base64Data;
 };
 
 bool parseLimitNumber(std::string_view text, std::size_t& value) {
@@ -287,6 +289,40 @@ bool parseLimitNumber(std::string_view text, std::size_t& value) {
     } catch (...) {
         return false;
     }
+}
+
+std::optional<std::vector<unsigned char>> decodeBase64(
+    std::string_view text) {
+    if (text.empty()) return std::vector<unsigned char>{};
+    if (text.size() % 4 != 0) return std::nullopt;
+    auto value = [](char ch) -> int {
+        if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+        if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+        if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+        if (ch == '+') return 62;
+        if (ch == '/') return 63;
+        return -1;
+    };
+    std::vector<unsigned char> result;
+    result.reserve(text.size() / 4 * 3);
+    for (std::size_t i = 0; i < text.size(); i += 4) {
+        const bool last = i + 4 == text.size();
+        int a = value(text[i]);
+        int b = value(text[i + 1]);
+        int c = text[i + 2] == '=' ? -2 : value(text[i + 2]);
+        int d = text[i + 3] == '=' ? -2 : value(text[i + 3]);
+        if (a < 0 || b < 0 || c == -1 || d == -1) return std::nullopt;
+        if (c == -2 && (!last || d != -2)) return std::nullopt;
+        if (d == -2 && !last) return std::nullopt;
+        result.push_back(static_cast<unsigned char>((a << 2) | (b >> 4)));
+        if (c >= 0) {
+            result.push_back(static_cast<unsigned char>(((b & 0x0F) << 4) | (c >> 2)));
+        }
+        if (d >= 0) {
+            result.push_back(static_cast<unsigned char>(((c & 0x03) << 6) | d));
+        }
+    }
+    return result;
 }
 
 bool parseEmbedSpec(const std::vector<Token>& tokens, std::size_t index,
@@ -358,9 +394,36 @@ bool parseEmbedSpec(const std::vector<Token>& tokens, std::size_t index,
             spec.suffix = std::move(argument);
         } else if (name == "if_empty") {
             spec.ifEmpty = std::move(argument);
+        } else if (name == "gnu::base64") {
+            if (argument.empty()) return false;
+            spec.base64 = true;
+            for (const auto& token : argument) {
+                if (token.kind != TokenKind::StringLiteral) return false;
+                std::string literal = token.text;
+                if (literal.size() >= 2 && literal.compare(0, 2, "u8") == 0) {
+                    literal.erase(0, 2);
+                } else if (!literal.empty() &&
+                           (literal.front() == 'u' || literal.front() == 'U' ||
+                            literal.front() == 'L')) {
+                    literal.erase(0, 1);
+                }
+                if (literal.size() < 2 || literal.front() != '"' ||
+                    literal.back() != '"') {
+                    return false;
+                }
+                const std::string content = literal.substr(1, literal.size() - 2);
+                if (content.find('\\') != std::string::npos) return false;
+                spec.base64Data += content;
+            }
         } else {
             return false;
         }
+    }
+    if (spec.base64 &&
+        (spec.header != "." ||
+         spec.limit != std::numeric_limits<std::size_t>::max() ||
+         spec.offset != 0)) {
+        return false;
     }
     return true;
 }
@@ -2250,20 +2313,29 @@ bool Preprocessor::processEmbed(const std::vector<Token>& line,
                              "-Wpedantic");
     }
 
-    const auto path = resolveEmbedFile(spec.header, currentPath_,
-                                       options_.embedDirs,
-                                       options_.includeDirs,
-                                       options_.systemDirs);
-    if (!path.has_value()) {
-        diagnostics_.report(Severity::Fatal, loc,
-                            spec.header + ": No such file or directory");
-        return false;
-    }
-    const auto bytes = readEmbedFile(*path);
-    if (!bytes.has_value()) {
-        diagnostics_.report(Severity::Fatal, loc,
-                            spec.header + ": input/output error");
-        return false;
+    std::optional<std::vector<unsigned char>> bytes;
+    if (spec.base64) {
+        bytes = decodeBase64(spec.base64Data);
+        if (!bytes.has_value()) {
+            diagnostics_.error(loc, "invalid base64 data in #embed");
+            return false;
+        }
+    } else {
+        const auto path = resolveEmbedFile(spec.header, currentPath_,
+                                           options_.embedDirs,
+                                           options_.includeDirs,
+                                           options_.systemDirs);
+        if (!path.has_value()) {
+            diagnostics_.report(Severity::Fatal, loc,
+                                spec.header + ": No such file or directory");
+            return false;
+        }
+        bytes = readEmbedFile(*path);
+        if (!bytes.has_value()) {
+            diagnostics_.report(Severity::Fatal, loc,
+                                spec.header + ": input/output error");
+            return false;
+        }
     }
 
     const std::size_t available =
@@ -2281,7 +2353,7 @@ bool Preprocessor::processEmbed(const std::vector<Token>& line,
 
     if (count == 0) {
         writeTokens(spec.ifEmpty);
-        return !spec.ifEmpty.empty();
+        return true;
     }
 
     writeTokens(spec.prefix);
@@ -2513,20 +2585,23 @@ bool Preprocessor::evaluateCondition(const std::vector<Token>& expression,
                     std::size_t index = 0;
                     int value = 0;
                     if (parseEmbedSpec(operand, index, spec)) {
-                        const auto path = resolveEmbedFile(
-                            spec.header, currentPath_, options_.embedDirs,
-                            options_.includeDirs, options_.systemDirs);
-                        if (path.has_value()) {
-                            const auto bytes = readEmbedFile(*path);
-                            if (bytes.has_value()) {
-                                const std::size_t available =
-                                    spec.offset < bytes->size()
-                                        ? bytes->size() - spec.offset
-                                        : 0;
-                                const std::size_t count =
-                                    std::min(spec.limit, available);
-                                value = count == 0 ? 2 : 1;
-                            }
+                        std::optional<std::vector<unsigned char>> bytes;
+                        if (spec.base64) {
+                            bytes = decodeBase64(spec.base64Data);
+                        } else {
+                            const auto path = resolveEmbedFile(
+                                spec.header, currentPath_, options_.embedDirs,
+                                options_.includeDirs, options_.systemDirs);
+                            if (path.has_value()) bytes = readEmbedFile(*path);
+                        }
+                        if (bytes.has_value()) {
+                            const std::size_t available =
+                                spec.offset < bytes->size()
+                                    ? bytes->size() - spec.offset
+                                    : 0;
+                            const std::size_t count =
+                                std::min(spec.limit, available);
+                            value = count == 0 ? 2 : 1;
                         }
                     }
                     postExpansion.push_back(

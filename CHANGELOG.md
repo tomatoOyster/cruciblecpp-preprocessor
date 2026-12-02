@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### 修复
+
+- `#embed` 现在支持 GCC `gnu::base64("...")` 输入语法，包括相邻字符串拼接、`prefix`、`suffix`、`if_empty` 和 `__has_embed`；空 base64 数据按空资源处理。
+- 新增 `tests/test_embed_base64.cpp` 回归测试。
+
 ## V3.1.4 — 2026-12-02
 
 ### 自动更新

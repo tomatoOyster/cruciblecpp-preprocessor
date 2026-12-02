@@ -821,7 +821,6 @@ python tests\\realworld\\run_realworld.py `
 ## 已知限制
 
 - 不实现 C++20 modules 的 `import`/`export` 语义；`import` 作为普通 token 输出。
-- `#embed` 已支持，但 `gnu::base64` 等编译器扩展表示方式没有作为输入语法实现；`#embed` 主要覆盖 GCC 的字节嵌入行为。
 - 需要系统 `PATH` 中能找到 `g++.exe` / `gcc.exe` / `c++.exe`；找不到时标准库头无法自动解析，可手动传 `-isystem`。
 - 自动发现只支持 Windows；其他平台会退化为显式 `-I` / `-isystem`。
 - `-nostdinc` 关闭自动发现；显式路径仍然有效。
