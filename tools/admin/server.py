@@ -625,6 +625,12 @@ td.muted { color:var(--muted); white-space:nowrap; }
 .event-row b { color:var(--accent); font-weight:600; min-width:70px; }
 .drawer-fb { border:1px solid var(--line); border-radius:9px; padding:10px 12px; margin-bottom:8px; font-size:12px; white-space:pre-wrap; }
 .drawer-fb .meta { color:var(--muted); font-size:10px; margin-bottom:6px; }
+.admin-box { border:1px solid var(--line); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:9px; }
+.admin-box label { color:var(--muted); font-size:10px; display:flex; flex-direction:column; gap:4px; }
+.admin-box input, .admin-box select, .admin-box textarea { background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:7px; padding:8px 9px; font-size:12px; outline:none; }
+.admin-box textarea { min-height:64px; resize:vertical; }
+.admin-row { display:flex; gap:8px; flex-wrap:wrap; }
+.admin-row .btn { flex:1; min-width:100px; justify-content:center; }
 .toast {
   position:fixed; right:24px; bottom:24px; padding:11px 16px; border-radius:9px;
   background:#0d2e28; border:1px solid var(--line); color:var(--text); box-shadow:var(--shadow);
@@ -659,6 +665,7 @@ td.muted { color:var(--muted); white-space:nowrap; }
       <button data-view="users"><span class="ico">◎</span>用户</button>
       <button data-view="feedback"><span class="ico">✦</span>意见反馈<span id="fbBadge" class="pill gold" style="margin-left:auto;display:none"></span></button>
       <button data-view="requests"><span class="ico">⇄</span>身份申请<span id="reqBadge" class="pill gold" style="margin-left:auto;display:none"></span></button>
+      <button data-view="appeals"><span class="ico">⚑</span>封禁申诉<span id="appealBadge" class="pill gold" style="margin-left:auto;display:none"></span></button>
       <button data-view="announcement"><span class="ico">◉</span>公告</button>
       <button data-view="policy"><span class="ico">⇧</span>版本控制</button>
     </div>
@@ -748,6 +755,18 @@ td.muted { color:var(--muted); white-space:nowrap; }
           <div id="requestsTable"></div>
         </div>
       </section>
+      <section class="view" id="view-appeals" hidden>
+        <div class="panel">
+          <div class="filters">
+            <button data-appeal-status="pending" class="active">待审批</button>
+            <button data-appeal-status="approved">已同意</button>
+            <button data-appeal-status="rejected">已拒绝</button>
+            <button data-appeal-status="">全部</button>
+            <button class="btn" id="appealRefresh" style="margin-left:auto">刷新</button>
+          </div>
+          <div id="appealsTable"></div>
+        </div>
+      </section>
       <section class="view" id="view-feedback" hidden>
         <div class="panel">
           <div class="filters" id="feedbackFilters">
@@ -819,6 +838,11 @@ function applyTheme(name) {
 }
 const savedTheme = (() => { try { return localStorage.getItem('cc-theme') || 'white'; } catch (e) { return 'white'; } })();
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toLocalInput(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 const fmt = (ts) => {
   if (!ts) return '—';
   const d = new Date(ts * 1000);
@@ -838,13 +862,14 @@ function setView(view) {
   state.view = view;
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + view; });
-  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback'], requests:['身份申请','Approve random-ID changes'], announcement:['公告管理','Publish the client announcement'], policy:['版本控制','Force client versions and updates']};
+  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback'], requests:['身份申请','Approve random-ID changes'], appeals:['封禁申诉','Review ban appeals'], announcement:['公告管理','Publish the client announcement'], policy:['版本控制','Force client versions and updates']};
   $('#pageTitle').textContent = titles[view][0];
   $('#pageSub').textContent = titles[view][1];
   if (view === 'overview') loadOverview();
   if (view === 'users') loadUsers();
   if (view === 'feedback') loadFeedback();
   if (view === 'requests') loadRequests();
+  if (view === 'appeals') loadAppeals();
   if (view === 'announcement') loadAnnouncement();
   if (view === 'policy') loadPolicy();
   $('#sidebar').classList.remove('open');
@@ -898,6 +923,9 @@ async function loadOverview() {
     const reqBadge = $('#reqBadge');
     reqBadge.textContent = d.pending_requests || '';
     reqBadge.style.display = d.pending_requests ? 'inline-flex' : 'none';
+    const appealBadge = $('#appealBadge');
+    appealBadge.textContent = d.pending_appeals || '';
+    appealBadge.style.display = d.pending_appeals ? 'inline-flex' : 'none';
     const maxVersion = Math.max(1, ...(d.versions || []).map((v) => v.count));
     $('#versionList').innerHTML = d.versions.length ? d.versions.map((v) =>
       '<div class="version-row"><span class="vname">' + esc(v.version) + '</span><span class="bar"><i style="width:' + Math.max(3, v.count * 100 / maxVersion) + '%"></i></span><span class="count">' + v.count + '</span></div>'
@@ -929,8 +957,8 @@ async function loadUsers() {
     const d = await api('/admin/api/users?' + q.toString());
     state.userPage = d.page;
     $('#userTotal').textContent = '共 ' + d.total + ' 位用户';
-    $('#usersTable').innerHTML = d.rows.length ? '<table><thead><tr><th>用户名</th><th>匿名 ID</th><th>最后活跃</th><th>启动</th><th>预处理</th><th>版本</th><th>平台</th><th>状态</th></tr></thead><tbody>' +
-      d.rows.map((u) => '<tr data-user="' + esc(u.id) + '" style="cursor:pointer"><td>' + esc(u.username || '—') + '</td><td class="mono" title="' + esc(u.id) + '">' + esc(u.id.slice(0, 12)) + '</td><td class="muted">' + fmt(u.last_seen) + '</td><td class="num">' + u.launches + '</td><td class="num">' + u.preprocesses + '</td><td>' + esc(u.last_version || '—') + '</td><td class="muted">' + esc(u.platform || '—') + '</td><td><span class="pill ' + (u.last_seen >= d.online_cutoff ? 'on' : '') + '">' + (u.last_seen >= d.online_cutoff ? '在线' : '离线') + '</span></td></tr>').join('') + '</tbody></table>' :
+    $('#usersTable').innerHTML = d.rows.length ? '<table><thead><tr><th>用户名</th><th>匿名 ID</th><th>最后活跃</th><th>启动</th><th>预处理</th><th>版本</th><th>平台</th><th>封禁</th><th>状态</th></tr></thead><tbody>' +
+      d.rows.map((u) => '<tr data-user="' + esc(u.id) + '" style="cursor:pointer"><td>' + esc(u.username || '—') + '</td><td class="mono" title="' + esc(u.id) + '">' + esc(u.id.slice(0, 12)) + '</td><td class="muted">' + fmt(u.last_seen) + '</td><td class="num">' + u.launches + '</td><td class="num">' + u.preprocesses + '</td><td>' + esc(u.last_version || '—') + '</td><td class="muted">' + esc(u.platform || '—') + '</td><td>' + (u.ban_scope && u.ban_scope !== 'none' ? '<span class="pill gold">' + esc(u.ban_scope === 'all' ? '全部' : 'GUI') + '</span>' : '—') + '</td><td><span class="pill ' + (u.last_seen >= d.online_cutoff ? 'on' : '') + '">' + (u.last_seen >= d.online_cutoff ? '在线' : '离线') + '</span></td></tr>').join('') + '</tbody></table>' :
       '<div class="empty">没有匹配用户</div>';
     document.querySelectorAll('#usersTable [data-user]').forEach((row) => row.addEventListener('click', () => openUser(row.dataset.user)));
     const pages = Math.max(1, Math.ceil(d.total / d.limit));
@@ -994,10 +1022,46 @@ async function openUser(id) {
       '<div class="detail-cell"><div class="k">版本</div><div class="v" style="font-size:12px">' + esc(u.last_version || '—') + '</div></div>' +
       '<div class="detail-cell"><div class="k">匿名 ID</div><div class="v" style="font-size:10px">' + esc(u.id) + '</div></div>' +
       '</div>' +
+      '<div class="drawer-section"><h3>管理操作</h3>' +
+      '<div class="admin-box">' +
+      '<label>强制修改用户名<input id="adminUsername" value="' + esc(u.username || '') + '" placeholder="输入新用户名"></label>' +
+      '<button class="btn" id="forceUsernameBtn">强制修改用户名</button>' +
+      '<label>封禁范围<select id="banScope"><option value="none"' + ((u.ban_scope || 'none') === 'none' ? ' selected' : '') + '>不封禁</option><option value="gui"' + (u.ban_scope === 'gui' ? ' selected' : '') + '>只封禁 GUI</option><option value="all"' + (u.ban_scope === 'all' ? ' selected' : '') + '>GUI + CLI 全部封禁</option></select></label>' +
+      '<label>解封时间（留空为永久）<input type="datetime-local" id="banUntil" value="' + toLocalInput(u.ban_until) + '"></label>' +
+      '<label>封禁原因<textarea id="banReason" placeholder="会显示在客户端封禁页面">' + esc(u.ban_reason || '') + '</textarea></label>' +
+      '<div class="admin-row"><button class="btn primary" id="saveBanBtn">保存封禁</button><button class="btn" id="unbanBtn">立即解封</button></div>' +
+      '<span id="adminStatus" class="muted" style="font-size:10px"></span>' +
+      '</div></div>' +
       '<div class="drawer-section"><h3>最近事件</h3>' + events + '</div>' +
       '<div class="drawer-section"><h3>该用户反馈</h3>' + feedback + '</div>';
     $('#userDrawer').classList.add('open');
     $('#drawerMask').classList.add('open');
+    $('#forceUsernameBtn').addEventListener('click', async () => {
+      try {
+        await api('/admin/api/user/username', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({user_id:id, username:$('#adminUsername').value.trim()})});
+        toast('用户名已强制修改');
+        openUser(id);
+      } catch (e) { $('#adminStatus').textContent = '修改失败：用户名可能重复或格式不正确'; }
+    });
+    $('#saveBanBtn').addEventListener('click', async () => {
+      const scope = $('#banScope').value;
+      const untilValue = $('#banUntil').value;
+      const until = untilValue ? Math.floor(new Date(untilValue).getTime() / 1000) : 0;
+      const reason = $('#banReason').value.trim();
+      if (scope !== 'none' && !reason) { $('#adminStatus').textContent = '请填写封禁原因'; return; }
+      try {
+        await api('/admin/api/ban', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({user_id:id, scope:scope, until:until, reason:reason})});
+        toast(scope === 'none' ? '已解除封禁' : '封禁已保存');
+        openUser(id); loadUsers();
+      } catch (e) { $('#adminStatus').textContent = '保存封禁失败'; }
+    });
+    $('#unbanBtn').addEventListener('click', async () => {
+      try {
+        await api('/admin/api/ban', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({user_id:id, scope:'none', until:0, reason:''})});
+        toast('已解封');
+        openUser(id); loadUsers();
+      } catch (e) { $('#adminStatus').textContent = '解封失败'; }
+    });
   } catch (e) { toast('加载用户详情失败'); }
 }
 function closeDrawer() { $('#userDrawer').classList.remove('open'); $('#drawerMask').classList.remove('open'); }
@@ -1066,6 +1130,34 @@ async function reviewRequest(id, approve) {
 }
 document.querySelectorAll('[data-req-status]').forEach((b) => b.addEventListener('click', () => { requestStatus = b.dataset.reqStatus; loadRequests(); }));
 $('#reqRefresh').addEventListener('click', loadRequests);
+let appealStatus = 'pending';
+async function loadAppeals() {
+  try {
+    const d = await api('/admin/api/appeals?status=' + encodeURIComponent(appealStatus));
+    const rows = d.rows || [];
+    const pending = rows.filter((r) => r.status === 'pending').length;
+    const badge = $('#appealBadge');
+    badge.textContent = pending || '';
+    badge.style.display = pending ? 'inline-flex' : 'none';
+    $('#appealsTable').innerHTML = rows.length ? '<table><thead><tr><th>时间</th><th>用户名</th><th>申诉理由</th><th>封禁范围</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+      rows.map((r) => '<tr><td class="muted">' + fmt(r.created_at) + '</td><td>' + esc(r.username || '—') + '<br><span class="mono muted">' + esc(r.user_id.slice(0, 10)) + '</span></td><td style="max-width:320px;white-space:pre-wrap">' + esc(r.reason) + '</td><td>' + esc(r.ban_scope === 'all' ? 'GUI + CLI' : r.ban_scope === 'gui' ? 'GUI' : '—') + '<br><span class="muted">' + esc(r.ban_reason || '') + '</span></td><td><span class="pill ' + (r.status === 'pending' ? 'gold' : r.status === 'approved' ? 'on' : '') + '">' + esc(r.status) + '</span></td><td>' +
+      (r.status === 'pending' ? '<button class="btn" data-appeal-approve="' + r.id + '">同意解封</button> <button class="btn danger" data-appeal-reject="' + r.id + '">拒绝</button>' : (r.reviewed_at ? fmt(r.reviewed_at) : '—')) + '</td></tr>').join('') + '</tbody></table>' :
+      '<div class="empty">没有申诉记录</div>';
+    document.querySelectorAll('[data-appeal-approve]').forEach((b) => b.addEventListener('click', () => reviewAppeal(Number(b.dataset.appealApprove), true)));
+    document.querySelectorAll('[data-appeal-reject]').forEach((b) => b.addEventListener('click', () => reviewAppeal(Number(b.dataset.appealReject), false)));
+    document.querySelectorAll('[data-appeal-status]').forEach((b) => b.classList.toggle('active', b.dataset.appealStatus === appealStatus));
+  } catch (e) { toast('加载申诉失败'); }
+}
+async function reviewAppeal(id, approve) {
+  if (!confirm(approve ? '同意后立即解除该账号封禁，确定？' : '确定拒绝该申诉？')) return;
+  try {
+    await api('/admin/api/appeals/review', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:id, approve:approve})});
+    toast(approve ? '已同意并解封' : '已拒绝');
+    loadAppeals();
+  } catch (e) { toast('操作失败'); }
+}
+document.querySelectorAll('[data-appeal-status]').forEach((b) => b.addEventListener('click', () => { appealStatus = b.dataset.appealStatus; loadAppeals(); }));
+$('#appealRefresh').addEventListener('click', loadAppeals);
 async function loadPolicy() {
   try {
     const d = await api('/admin/api/policy');
@@ -1170,6 +1262,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.handle_identity(False)
         if parsed.path == '/api/identity/request':
             return self.handle_identity(True)
+        if parsed.path == '/api/identity/appeal':
+            return self.handle_appeal()
         return send(self, 404, 'not found', 'text/plain; charset=utf-8')
 
     def handle_admin_api(self, parsed):
@@ -1195,6 +1289,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return json_response(self, 200, {'ok': True, 'announcement': read_announcement()})
         if path == '/admin/api/policy':
             return json_response(self, 200, {'ok': True, 'policy': read_policy()})
+        if path == '/admin/api/appeals':
+            status = (query.get('status') or [''])[0]
+            connection = db_connect()
+            rows = identity_store.list_appeals(connection, status)
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'rows': rows})
         if path == '/admin/api/id-requests':
             status = (query.get('status') or [''])[0]
             connection = db_connect()
@@ -1220,6 +1320,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         feedback_read = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='read'").fetchone()[0]
         feedback_archived = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='archived'").fetchone()[0]
         pending_requests = connection.execute("SELECT COUNT(*) FROM id_requests WHERE status='pending'").fetchone()[0]
+        pending_appeals = connection.execute("SELECT COUNT(*) FROM ban_appeals WHERE status='pending'").fetchone()[0]
         gui_users = connection.execute("SELECT COUNT(*) FROM users WHERE platform LIKE 'gui/%'").fetchone()[0]
         cli_users = connection.execute("SELECT COUNT(*) FROM users WHERE platform LIKE 'cli/%'").fetchone()[0]
         today_start = stamp // 86400 * 86400
@@ -1239,7 +1340,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'events_24h': events_24, 'events_7d': events_7,
             'feedback_total': feedback_total, 'feedback_new': feedback_new,
             'feedback_read': feedback_read, 'feedback_archived': feedback_archived,
-            'pending_requests': pending_requests,
+            'pending_requests': pending_requests, 'pending_appeals': pending_appeals,
             'gui_users': gui_users, 'cli_users': cli_users,
             'today_launches': today_launches, 'today_preprocess': today_preprocess,
             'db_size': os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0,
@@ -1297,14 +1398,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'SELECT id, first_seen, last_seen, launches, preprocesses, last_version, platform FROM users '
             + where + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?',
             params + [limit, (page - 1) * limit]).fetchall()
-        names = identity_store.username_map(
+        flags = identity_store.user_flags(
             connection, [row['id'] for row in rows])
         connection.close()
         cutoff = now() - ONLINE_SECONDS
         result_rows = []
         for row in rows:
             item = dict(row)
-            item['username'] = names.get(row['id'], '')
+            item['username'] = flags.get(row['id'], {}).get('username', '')
+            item['ban_scope'] = flags.get(row['id'], {}).get('ban_scope', 'none')
+            item['ban_reason'] = flags.get(row['id'], {}).get('ban_reason', '')
+            item['ban_until'] = flags.get(row['id'], {}).get('ban_until', 0)
             result_rows.append(item)
         return json_response(self, 200, {'ok': True, 'total': total, 'page': page,
                                         'limit': limit, 'rows': result_rows,
@@ -1347,10 +1451,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'SELECT id, message, created_at, version, platform, status FROM feedback WHERE user_id=? ORDER BY created_at DESC LIMIT 30',
             (ident,)).fetchall()
         identity = connection.execute(
-            'SELECT username FROM identities WHERE user_id=?', (ident,)).fetchone()
+            'SELECT username, ban_scope, ban_reason, ban_until FROM identities WHERE user_id=?',
+            (ident,)).fetchone()
         connection.close()
         user_data = dict(user)
         user_data['username'] = identity['username'] if identity else ''
+        user_data['ban_scope'] = identity['ban_scope'] if identity else 'none'
+        user_data['ban_reason'] = identity['ban_reason'] if identity else ''
+        user_data['ban_until'] = identity['ban_until'] if identity else 0
         return json_response(self, 200, {'ok': True, 'user': user_data,
                                         'events': [dict(row) for row in events],
                                         'feedback': [dict(row) for row in feedback]})
@@ -1395,6 +1503,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode('utf-8', 'replace'))
         except Exception:
             return json_response(self, 400, {'ok': False, 'error': 'invalid json'})
+        if parsed.path == '/admin/api/user/username':
+            connection = db_connect()
+            try:
+                result = identity_store.force_username(
+                    connection, str(payload.get('user_id', '')),
+                    str(payload.get('username', '')))
+            except ValueError as error:
+                connection.close()
+                return json_response(self, 400, {'ok': False, 'error': str(error)})
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'identity': result})
+        if parsed.path == '/admin/api/ban':
+            try:
+                until = int(payload.get('until', 0) or 0)
+            except Exception:
+                return json_response(self, 400, {'ok': False, 'error': 'invalid until'})
+            connection = db_connect()
+            try:
+                result = identity_store.set_ban(
+                    connection, str(payload.get('user_id', '')),
+                    str(payload.get('scope', 'none')),
+                    until, str(payload.get('reason', '')))
+            except ValueError as error:
+                connection.close()
+                return json_response(self, 400, {'ok': False, 'error': str(error)})
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'identity': result})
+        if parsed.path == '/admin/api/appeals/review':
+            try:
+                appeal_id = int(payload.get('id', 0))
+            except Exception:
+                return json_response(self, 400, {'ok': False, 'error': 'invalid id'})
+            connection = db_connect()
+            try:
+                result = identity_store.review_appeal(
+                    connection, appeal_id, bool(payload.get('approve', False)),
+                    str(payload.get('note', '')))
+            except ValueError as error:
+                connection.close()
+                return json_response(self, 400, {'ok': False, 'error': str(error)})
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'result': result})
         if parsed.path == '/admin/api/id-requests/review':
             try:
                 request_id = int(payload.get('id', 0))
@@ -1546,6 +1696,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return json_response(self, 400, {'ok': False, 'error': str(error)})
         except Exception:
             return json_response(self, 500, {'ok': False, 'error': 'identity service unavailable'})
+
+    def handle_appeal(self):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            return json_response(self, 400, {'ok': False, 'error': 'invalid body'})
+        try:
+            payload = json.loads(self.rfile.read(length).decode('utf-8', 'replace'))
+            connection = db_connect()
+            result = identity_store.submit_appeal(
+                connection, str(payload.get('device', '')).strip()[:64],
+                str(payload.get('reason', '')))
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'identity': result})
+        except ValueError as error:
+            return json_response(self, 400, {'ok': False, 'error': str(error)})
+        except Exception:
+            return json_response(self, 500, {'ok': False, 'error': 'appeal service unavailable'})
 
     def handle_feedback(self):
         try:

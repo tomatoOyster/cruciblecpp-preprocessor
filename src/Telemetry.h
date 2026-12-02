@@ -78,6 +78,18 @@ inline std::wstring utf8ToWide(const std::string& value) {
     return result;
 }
 
+inline std::string wideToUtf8(const std::wstring& value) {
+    if (value.empty()) return {};
+    const int length = WideCharToMultiByte(CP_UTF8, 0, value.data(),
+                                           static_cast<int>(value.size()),
+                                           nullptr, 0, nullptr, nullptr);
+    if (length <= 0) return {};
+    std::string result(static_cast<std::size_t>(length), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+                        result.data(), length, nullptr, nullptr);
+    return result;
+}
+
 inline std::wstring deviceFingerprint() {
     HKEY key = nullptr;
     char guid[256]{};
@@ -111,6 +123,85 @@ inline void setAnonymousId(const std::wstring& value) {
                        static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
         RegCloseKey(key);
     }
+}
+
+struct BanCheck {
+    bool blocked = false;
+    std::string reason;
+    long long until = 0;
+};
+
+inline std::string postIdentity(const std::string& body) {
+    HINTERNET session = WinHttpOpen(
+        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return {};
+    WinHttpSetTimeouts(session, 3000, 3000, 3000, 6000);
+    HINTERNET connection = WinHttpConnect(session, L"hfsdr.cn",
+                                          INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!connection) {
+        WinHttpCloseHandle(session);
+        return {};
+    }
+    HINTERNET request = WinHttpOpenRequest(
+        connection, L"POST", L"/api/identity", nullptr, WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    std::string response;
+    if (request) {
+        const std::wstring headers = L"Content-Type: application/json\r\n";
+        if (WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(-1L),
+                               const_cast<char*>(body.data()),
+                               static_cast<DWORD>(body.size()),
+                               static_cast<DWORD>(body.size()), 0) &&
+            WinHttpReceiveResponse(request, nullptr)) {
+            char buffer[4096];
+            DWORD read = 0;
+            while (WinHttpReadData(request, buffer, sizeof(buffer), &read) && read > 0) {
+                response.append(buffer, read);
+                if (response.size() > 32768) break;
+            }
+        }
+        WinHttpCloseHandle(request);
+    }
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return response;
+}
+
+inline BanCheck checkBan(const std::wstring& id) {
+    BanCheck result;
+    std::string ident;
+    for (wchar_t ch : id) if (ch < 128) ident.push_back(static_cast<char>(ch));
+    const std::string body = "{\"device\":\"" + wideToUtf8(deviceFingerprint()) +
+                             "\",\"id\":\"" + ident + "\"}";
+    const std::string response = postIdentity(body);
+    if (response.find("\"scope\":\"all\"") == std::string::npos) return result;
+    result.blocked = true;
+    const std::string reasonMarker = "\"reason\":\"";
+    const auto start = response.find(reasonMarker);
+    if (start != std::string::npos) {
+        std::size_t pos = start + reasonMarker.size();
+        while (pos < response.size() && response[pos] != '"') {
+            if (response[pos] == '\\' && pos + 1 < response.size()) {
+                char next = response[pos + 1];
+                if (next == 'n') result.reason.push_back('\n');
+                else result.reason.push_back(next);
+                pos += 2;
+            } else {
+                result.reason.push_back(response[pos++]);
+            }
+        }
+    }
+    const std::string untilMarker = "\"until\":";
+    const auto untilStart = response.find(untilMarker);
+    if (untilStart != std::string::npos) {
+        std::size_t pos = untilStart + untilMarker.size();
+        while (pos < response.size() && response[pos] >= '0' && response[pos] <= '9') {
+            result.until = result.until * 10 + (response[pos] - '0');
+            ++pos;
+        }
+    }
+    return result;
 }
 
 inline bool post(const std::wstring& id, const char* event, const char* product) {

@@ -729,6 +729,9 @@ struct IdentityResult {
     std::string id;
     std::string username;
     std::string requestStatus;
+    std::string banScope;
+    std::string banReason;
+    long long banUntil = 0;
     std::string error;
 };
 
@@ -753,6 +756,20 @@ std::string jsonStringValue(const std::string& text, const std::string& key) {
         }
     }
     return result;
+}
+
+long long jsonNumberValue(const std::string& text, const std::string& key) {
+    const std::string marker = "\"" + key + "\":";
+    const auto start = text.find(marker);
+    if (start == std::string::npos) return 0;
+    std::size_t pos = start + marker.size();
+    while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t')) ++pos;
+    long long value = 0;
+    while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+        value = value * 10 + (text[pos] - '0');
+        ++pos;
+    }
+    return value;
 }
 
 std::string postIdentityJson(const wchar_t* path, const std::string& body) {
@@ -816,6 +833,9 @@ IdentityResult syncIdentity(const std::wstring& id, const std::wstring& username
     }
     result.id = jsonStringValue(response, "id");
     result.username = jsonStringValue(response, "username");
+    result.banScope = jsonStringValue(response, "scope");
+    result.banReason = jsonStringValue(response, "reason");
+    result.banUntil = jsonNumberValue(response, "until");
     return result;
 }
 
@@ -838,6 +858,23 @@ IdentityResult requestIdentityChange(const std::wstring& id) {
         return result;
     }
     result.requestStatus = jsonStringValue(response, "status");
+    return result;
+}
+
+IdentityResult submitIdentityAppeal(const std::wstring& id, const std::wstring& reason) {
+    IdentityResult result;
+    const std::string device = wideToUtf8(crucible::telemetry::deviceFingerprint());
+    const std::string body = "{\"device\":\"" + feedbackEscape(device) +
+                             "\",\"reason\":\"" +
+                             feedbackEscape(wideToUtf8(reason)) + "\"}";
+    const std::string response = postIdentityJson(L"/api/identity/appeal", body);
+    if (response.empty()) {
+        result.error = "network";
+        return result;
+    }
+    result.ok = response.find("\"ok\":true") != std::string::npos ||
+                response.find("\"ok\": true") != std::string::npos;
+    if (!result.ok) result.error = jsonStringValue(response, "error");
     return result;
 }
 
@@ -1253,6 +1290,8 @@ struct ColorRegion {
 struct AppState;
 struct UpdateInfo;
 void showUpdateDialog(AppState* app, const UpdateInfo& info);
+void showBanWindow(AppState* app, const std::string& scope,
+                   const std::string& reason, long long until);
 void startColorPickMode(AppState* app);
 void stopColorPickMode(AppState* app);
 void updateColorPickHover(AppState* app, POINT point);
@@ -2751,6 +2790,16 @@ struct AppState {
                         crucible::telemetry::setAnonymousId(official);
                     }
                 }
+                const bool guiBlocked =
+                    payload->banScope == "gui" || payload->banScope == "all";
+                const long long nowMs =
+                    static_cast<long long>(std::time(nullptr)) * 1000LL;
+                const bool notExpired = payload->banUntil == 0 ||
+                    payload->banUntil * 1000LL > nowMs;
+                if (guiBlocked && notExpired) {
+                    showBanWindow(this, payload->banScope, payload->banReason,
+                                  payload->banUntil);
+                }
             }
             if (identityWorker.joinable()) identityWorker.join();
             return 0;
@@ -3112,6 +3161,194 @@ LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
         return 0;
     }
     return DefWindowProcW(window, message, wParam, lParam);
+}
+
+struct BanState {
+    AppState* app = nullptr;
+    std::wstring reason;
+    long long until = 0;
+    std::string scope;
+    HWND window = nullptr;
+    HWND edit = nullptr;
+    HWND status = nullptr;
+    HWND submit = nullptr;
+    std::thread worker;
+};
+
+std::wstring banTimeText(long long until) {
+    if (!until) return L"永久封禁";
+    const std::time_t value = static_cast<std::time_t>(until);
+    std::tm* local = std::localtime(&value);
+    if (!local) return L"未知时间";
+    wchar_t buffer[64]{};
+    swprintf(buffer, 64, L"%04d-%02d-%02d %02d:%02d",
+             local->tm_year + 1900, local->tm_mon + 1, local->tm_mday,
+             local->tm_hour, local->tm_min);
+    return buffer;
+}
+
+LRESULT CALLBACK BanWindowProc(HWND window, UINT message, WPARAM wParam,
+                               LPARAM lParam) {
+    auto* state = reinterpret_cast<BanState*>(
+        GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!state) {
+        if (message == WM_NCCREATE) {
+            auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            state = static_cast<BanState*>(create->lpCreateParams);
+            state->window = window;
+            SetWindowLongPtrW(window, GWLP_USERDATA,
+                              reinterpret_cast<LONG_PTR>(state));
+        } else {
+            return DefWindowProcW(window, message, wParam, lParam);
+        }
+    }
+    switch (message) {
+    case WM_CREATE: {
+        HWND title = CreateWindowExW(0, L"STATIC", L"账号已被封禁",
+                                     WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                     28, 22, 520, 32, window, nullptr,
+                                     state->app->instance, nullptr);
+        SendMessageW(title, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->titleFont), TRUE);
+        const std::wstring info =
+            L"范围：" + std::wstring(state->scope == "all" ? L"GUI 和 CLI" : L"仅 GUI") +
+            L"\n解封时间：" + banTimeText(state->until) +
+            L"\n原因：" + state->reason;
+        HWND infoView = CreateWindowExW(0, L"STATIC", info.c_str(),
+                                        WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                        28, 62, 530, 84, window, nullptr,
+                                        state->app->instance, nullptr);
+        SendMessageW(infoView, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        HWND label = CreateWindowExW(0, L"STATIC", L"申诉理由",
+                                     WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                     28, 154, 120, 20, window, nullptr,
+                                     state->app->instance, nullptr);
+        SendMessageW(label, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        state->edit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", L"",
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE |
+                ES_AUTOVSCROLL | ES_WANTRETURN,
+            28, 178, 520, 82, window, nullptr, state->app->instance, nullptr);
+        SendMessageW(state->edit, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        state->submit = CreateWindowExW(
+            0, L"BUTTON", L"提交申诉",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            28, 276, 140, 38, window, reinterpret_cast<HMENU>(5001),
+            state->app->instance, nullptr);
+        HWND exitButton = CreateWindowExW(
+            0, L"BUTTON", L"退出程序",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            180, 276, 120, 38, window, reinterpret_cast<HMENU>(IDCANCEL),
+            state->app->instance, nullptr);
+        state->status = CreateWindowExW(
+            0, L"STATIC", L"如果你认为这是误封，可以填写理由提交申诉。",
+            WS_CHILD | WS_VISIBLE | SS_LEFT, 28, 324, 520, 24, window,
+            nullptr, state->app->instance, nullptr);
+        for (HWND control : {state->submit, exitButton, state->status}) {
+            SendMessageW(control, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        }
+        return 0;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wParam) == 5001 && !state->worker.joinable()) {
+            const int length = GetWindowTextLengthW(state->edit);
+            std::wstring reason(static_cast<std::size_t>(length) + 1, L'\0');
+            GetWindowTextW(state->edit, reason.data(), length + 1);
+            reason.resize(static_cast<std::size_t>(length));
+            if (reason.size() < 2) {
+                SetWindowTextW(state->status, L"请填写至少 2 个字的申诉理由。");
+                return 0;
+            }
+            EnableWindow(state->submit, FALSE);
+            SetWindowTextW(state->status, L"正在提交申诉…");
+            state->worker = std::thread([state, reason]() {
+                const IdentityResult result =
+                    submitIdentityAppeal(state->app->telemetryId, reason);
+                auto* payload = new IdentityResult(result);
+                PostMessageW(state->window, WM_APP + 61, 0,
+                             reinterpret_cast<LPARAM>(payload));
+            });
+            return 0;
+        }
+        if (LOWORD(wParam) == IDCANCEL) {
+            DestroyWindow(window);
+            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        break;
+    case WM_APP + 61: {
+        std::unique_ptr<IdentityResult> payload(
+            reinterpret_cast<IdentityResult*>(lParam));
+        if (state->worker.joinable()) state->worker.join();
+        EnableWindow(state->submit, TRUE);
+        if (payload && payload->ok) {
+            SetWindowTextW(state->status, L"申诉已提交，等待管理员审批。");
+        } else {
+            const std::wstring error =
+                payload ? utf8ToWide(payload->error) : L"网络错误";
+            SetWindowTextW(state->status,
+                           error.empty() ? L"提交失败，请稍后重试。" : error.c_str());
+        }
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wParam == VK_ESCAPE) {
+            DestroyWindow(window);
+            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        DestroyWindow(window);
+        PostMessageW(state->app->window, WM_CLOSE, 0, 0);
+        return 0;
+    case WM_NCDESTROY:
+        if (state->worker.joinable()) state->worker.join();
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        delete state;
+        return 0;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void showBanWindow(AppState* app, const std::string& scope,
+                   const std::string& reason, long long until) {
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW windowClass{};
+        windowClass.cbSize = sizeof(windowClass);
+        windowClass.lpfnWndProc = BanWindowProc;
+        windowClass.hInstance = app->instance;
+        windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        windowClass.hbrBackground = app->panelBrush;
+        windowClass.lpszClassName = L"CrucibleCppBanWindow";
+        if (!RegisterClassExW(&windowClass)) return;
+        registered = true;
+    }
+    auto* state = new BanState();
+    state->app = app;
+    state->scope = scope;
+    state->reason = utf8ToWide(reason);
+    state->until = until;
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int width = 590;
+    const int height = 380;
+    const int left = work.left + (work.right - work.left - width) / 2;
+    const int top = work.top + (work.bottom - work.top - height) / 2;
+    EnableWindow(app->window, FALSE);
+    HWND window = CreateWindowExW(
+        WS_EX_TOPMOST, L"CrucibleCppBanWindow", L"账号已被封禁",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        left, top, width, height, app->window, nullptr, app->instance, state);
+    if (!window) {
+        delete state;
+        EnableWindow(app->window, TRUE);
+    }
 }
 
 void showUpdateDialog(AppState* app, const UpdateInfo& info) {
