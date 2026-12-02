@@ -3579,7 +3579,8 @@ void layoutSettings(SettingsState* state, int width, int height) {
     const int margin = 22;
     const int row = 36;
     int y = 152;
-    MoveWindow(state->fontHeader, margin, y, width - 2 * margin, 34, TRUE);
+    const int headerWidth = std::max(180, (width - 2 * margin) / 3);
+    MoveWindow(state->fontHeader, margin, y, headerWidth, 34, TRUE);
     y += row;
     if (state->fontOpen) {
         MoveWindow(state->uiValue, margin, y, 155, 22, TRUE);
@@ -3596,7 +3597,7 @@ void layoutSettings(SettingsState* state, int width, int height) {
         MoveWindow(state->gapTrack, margin + 158, y + 194, width - 2 * margin - 158, 32, TRUE);
         y += 230;
     }
-    MoveWindow(state->colorHeader, margin, y, width - 2 * margin, 34, TRUE);
+    MoveWindow(state->colorHeader, margin, y, headerWidth, 34, TRUE);
     y += row;
     if (state->colorOpen) {
         MoveWindow(state->themePreset, margin, y, width - 2 * margin, 200, TRUE);
@@ -3853,12 +3854,12 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                              state->app->instance, nullptr);
         state->fontHeader = CreateWindowExW(0, L"BUTTON", L"▶  字体与间距",
                                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                            22, 152, 600, 34, window,
+                                            22, 152, 260, 34, window,
                                             reinterpret_cast<HMENU>(4001), state->app->instance,
                                             nullptr);
         state->colorHeader = CreateWindowExW(0, L"BUTTON", L"▶  颜色与调色盘",
                                              WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                             22, 188, 600, 34, window,
+                                             22, 188, 260, 34, window,
                                              reinterpret_cast<HMENU>(4002), state->app->instance,
                                              nullptr);
         state->uiValue = CreateWindowExW(0, L"STATIC", L"", labelStyle,
