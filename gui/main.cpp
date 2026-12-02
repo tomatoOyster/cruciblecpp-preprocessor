@@ -637,6 +637,8 @@ struct UpdateInfo {
     std::wstring version;
     std::wstring url;
     std::wstring sha256;
+    std::wstring cliUrl;
+    std::wstring cliSha256;
     std::wstring notes;
 };
 
@@ -716,6 +718,8 @@ UpdateInfo parseUpdateManifest(const std::string& text) {
         if (key == "version") info.version = trimWide(utf8ToWide(value));
         else if (key == "url") info.url = trimWide(utf8ToWide(value));
         else if (key == "sha256") info.sha256 = trimWide(utf8ToWide(value));
+        else if (key == "cli_url") info.cliUrl = trimWide(utf8ToWide(value));
+        else if (key == "cli_sha256") info.cliSha256 = trimWide(utf8ToWide(value));
         else if (key == "notes") info.notes = utf8ToWide(value);
     }
     return info;
@@ -764,7 +768,8 @@ std::string sha256File(const std::wstring& path) {
 }
 
 bool downloadUpdate(const std::wstring& url, const std::wstring& destination,
-                    std::atomic<int>* progress, std::atomic<bool>* cancel) {
+                    std::atomic<int>* progress, std::atomic<bool>* cancel,
+                    int progressBase = 0, int progressSpan = 100) {
     URL_COMPONENTS components{};
     components.dwStructSize = sizeof(components);
     components.dwSchemeLength = static_cast<DWORD>(-1);
@@ -825,8 +830,9 @@ bool downloadUpdate(const std::wstring& url, const std::wstring& destination,
                         out.write(buffer, read);
                         written += read;
                         if (progress && total > 0) {
-                            progress->store(static_cast<int>(
-                                std::min<DWORD>(99, written * 100 / total)));
+                            progress->store(progressBase + static_cast<int>(
+                                std::min<DWORD>(static_cast<DWORD>(progressSpan),
+                                                written * static_cast<DWORD>(progressSpan) / total)));
                         }
                     }
                     out.close();
@@ -2637,24 +2643,41 @@ LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
                 for (wchar_t& ch : safeVersion) {
                     if (!(ch >= L'0' && ch <= L'9') && ch != L'.') ch = L'_';
                 }
-                const std::filesystem::path downloaded =
+                const std::filesystem::path downloadedGui =
                     directory / (L"cruciblecpp-gui-" + safeVersion + L".exe");
-                const bool downloadedOk =
-                    downloadUpdate(state->info.url, downloaded.wstring(),
-                                   &state->percent, &state->cancel);
-                if (!downloadedOk || state->cancel.load()) {
+                const std::filesystem::path downloadedCli =
+                    directory / (L"cruciblecpp-cli-" + safeVersion + L".exe");
+                auto verifyFile = [](const std::filesystem::path& path,
+                                     std::wstring expected) -> bool {
+                    std::string actual = sha256File(path.wstring());
+                    std::transform(expected.begin(), expected.end(), expected.begin(),
+                                   [](wchar_t ch) {
+                                       return static_cast<wchar_t>(towlower(ch));
+                                   });
+                    std::transform(actual.begin(), actual.end(), actual.begin(),
+                                   [](char ch) { return static_cast<char>(tolower(ch)); });
+                    return !actual.empty() &&
+                           actual == std::string(expected.begin(), expected.end());
+                };
+                if (state->info.cliUrl.empty() || state->info.cliSha256.empty()) {
+                    PostMessageW(state->window, WM_APP + 31, 4, 0);
+                    return;
+                }
+                if (!downloadUpdate(state->info.url, downloadedGui.wstring(),
+                                    &state->percent, &state->cancel, 0, 80) ||
+                    state->cancel.load()) {
                     PostMessageW(state->window, WM_APP + 31, 1, 0);
                     return;
                 }
-                const std::string actual = sha256File(downloaded.wstring());
-                std::wstring expected = state->info.sha256;
-                std::transform(expected.begin(), expected.end(), expected.begin(),
-                               [](wchar_t ch) { return static_cast<wchar_t>(towlower(ch)); });
-                std::string actualLower = actual;
-                std::transform(actualLower.begin(), actualLower.end(), actualLower.begin(),
-                               [](char ch) { return static_cast<char>(tolower(ch)); });
-                if (actualLower.empty() ||
-                    actualLower != std::string(expected.begin(), expected.end())) {
+                if (!downloadUpdate(state->info.cliUrl, downloadedCli.wstring(),
+                                    &state->percent, &state->cancel, 80, 20) ||
+                    state->cancel.load()) {
+                    PostMessageW(state->window, WM_APP + 31, 1, 0);
+                    return;
+                }
+                state->percent.store(100);
+                if (!verifyFile(downloadedGui, state->info.sha256) ||
+                    !verifyFile(downloadedCli, state->info.cliSha256)) {
                     PostMessageW(state->window, WM_APP + 31, 2, 0);
                     return;
                 }
@@ -2667,9 +2690,14 @@ LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
                     PostMessageW(state->window, WM_APP + 31, 3, 0);
                     return;
                 }
+                const std::filesystem::path cliTarget =
+                    std::filesystem::path(module).parent_path() /
+                    L"cruciblecpp-preprocessor.exe";
                 std::wstring command = L"\"" + helper.wstring() +
                                       L"\" --apply-update \"" + module +
-                                      L"\" \"" + downloaded.wstring() + L"\" " +
+                                      L"\" \"" + downloadedGui.wstring() +
+                                      L"\" \"" + cliTarget.wstring() +
+                                      L"\" \"" + downloadedCli.wstring() + L"\" " +
                                       std::to_wstring(GetCurrentProcessId());
                 STARTUPINFOW startup{};
                 startup.cb = sizeof(startup);
@@ -2775,44 +2803,62 @@ void showUpdateDialog(AppState* app, const UpdateInfo& info) {
     EnableWindow(app->window, TRUE);
 }
 
-int applyUpdateFiles(const std::wstring& target, const std::wstring& source,
+int applyUpdateFiles(const std::wstring& targetGui, const std::wstring& sourceGui,
+                     const std::wstring& targetCli, const std::wstring& sourceCli,
                      DWORD processId) {
     HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, processId);
     if (process) {
         WaitForSingleObject(process, 60000);
         CloseHandle(process);
     }
-    const std::wstring backup = target + L".old";
-    bool replaced = false;
-    for (int attempt = 0; attempt < 80 && !replaced; ++attempt) {
-        DeleteFileW(backup.c_str());
-        if (MoveFileExW(target.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            if (CopyFileW(source.c_str(), target.c_str(), FALSE)) {
-                replaced = true;
-            } else {
-                MoveFileExW(backup.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
+    auto replaceFile = [](const std::wstring& target,
+                          const std::wstring& source) -> bool {
+        const std::wstring backup = target + L".old";
+        const bool existed =
+            GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES;
+        for (int attempt = 0; attempt < 80; ++attempt) {
+            DeleteFileW(backup.c_str());
+            if (existed &&
+                !MoveFileExW(target.c_str(), backup.c_str(),
+                             MOVEFILE_REPLACE_EXISTING)) {
+                Sleep(250);
+                continue;
             }
+            if (CopyFileW(source.c_str(), target.c_str(), FALSE)) return true;
+            if (existed) {
+                MoveFileExW(backup.c_str(), target.c_str(),
+                            MOVEFILE_REPLACE_EXISTING);
+            }
+            Sleep(250);
         }
-        if (!replaced) Sleep(250);
-    }
-    if (replaced) {
+        return false;
+    };
+    const std::wstring guiBackup = targetGui + L".old";
+    const bool guiReplaced = replaceFile(targetGui, sourceGui);
+    bool cliReplaced = false;
+    if (guiReplaced) cliReplaced = replaceFile(targetCli, sourceCli);
+    if (!guiReplaced || !cliReplaced) {
+        if (guiReplaced) {
+            MoveFileExW(guiBackup.c_str(), targetGui.c_str(),
+                        MOVEFILE_REPLACE_EXISTING);
+        }
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION child{};
-        CreateProcessW(target.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
+        CreateProcessW(targetGui.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
                        nullptr, nullptr, &startup, &child);
         if (child.hThread) CloseHandle(child.hThread);
         if (child.hProcess) CloseHandle(child.hProcess);
-        return 0;
+        return 1;
     }
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION child{};
-    CreateProcessW(target.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
+    CreateProcessW(targetGui.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
                    nullptr, nullptr, &startup, &child);
     if (child.hThread) CloseHandle(child.hThread);
     if (child.hProcess) CloseHandle(child.hProcess);
-    return 1;
+    return 0;
 }
 
 struct OptionsState {
@@ -4478,10 +4524,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     int argumentCount = 0;
     LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
-    if (arguments && argumentCount >= 5 &&
+    if (arguments && argumentCount >= 7 &&
         std::wcscmp(arguments[1], L"--apply-update") == 0) {
-        const DWORD pid = static_cast<DWORD>(wcstoul(arguments[4], nullptr, 10));
-        const int result = applyUpdateFiles(arguments[2], arguments[3], pid);
+        const DWORD pid = static_cast<DWORD>(wcstoul(arguments[6], nullptr, 10));
+        const int result = applyUpdateFiles(arguments[2], arguments[3],
+                                            arguments[4], arguments[5], pid);
         LocalFree(arguments);
         return result;
     }
