@@ -2616,6 +2616,10 @@ struct AnnouncementFullscreenState {
     HWND body = nullptr;
     HWND close = nullptr;
     HWND link = nullptr;
+    HWND refresh = nullptr;
+    std::thread refreshWorker;
+    Announcement refreshed;
+    bool refreshFailed = false;
 };
 
 LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -2633,6 +2637,13 @@ LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wP
     }
     switch (message) {
     case WM_CREATE: {
+        state->refresh = CreateWindowExW(
+            0, L"BUTTON", L"刷新公告",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, 30, 140, 34, window, reinterpret_cast<HMENU>(2003),
+            state->app->instance, nullptr);
+        SendMessageW(state->refresh, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
         state->title = CreateWindowExW(0, L"STATIC", utf8ToWide(state->app->announcement.title).c_str(),
                                        WS_CHILD | WS_VISIBLE | SS_LEFT,
                                        90, 138, 800, 48, window, nullptr,
@@ -2682,6 +2693,7 @@ LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wP
         const int buttonY = height - 82;
         MoveWindow(state->body, cardLeft + 50, 198, cardWidth - 100,
                    std::max(100, buttonY - 210), TRUE);
+        MoveWindow(state->refresh, width - 178, 30, 140, 34, TRUE);
         MoveWindow(state->link, cardLeft + 50, buttonY, 170, 40, TRUE);
         MoveWindow(state->close, cardLeft + cardWidth - 182, buttonY, 132, 40, TRUE);
         return 0;
@@ -2703,6 +2715,22 @@ LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wP
         return reinterpret_cast<LRESULT>(state->app->panelBrush);
     }
     case WM_COMMAND:
+        if (LOWORD(wParam) == 2003) {
+            if (state->refreshWorker.joinable()) return 0;
+            SetWindowTextW(state->refresh, L"刷新中…");
+            EnableWindow(state->refresh, FALSE);
+            state->refreshWorker = std::thread([state]() {
+                const std::string text = fetchAnnouncementText();
+                if (text.empty()) {
+                    state->refreshFailed = true;
+                } else {
+                    state->refreshed = parseAnnouncement(text);
+                    state->refreshFailed = false;
+                }
+                PostMessageW(state->window, WM_APP + 21, 0, 0);
+            });
+            return 0;
+        }
         if (LOWORD(wParam) == IDCANCEL) {
             DestroyWindow(window);
             return 0;
@@ -2710,6 +2738,43 @@ LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wP
         if (LOWORD(wParam) == 2002 && !state->app->announcementLink.empty()) {
             ShellExecuteW(window, L"open", state->app->announcementLink.c_str(),
                           nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
+        }
+        break;
+    case WM_APP + 21:
+        if (state->refreshWorker.joinable()) state->refreshWorker.join();
+        EnableWindow(state->refresh, TRUE);
+        SetWindowTextW(state->refresh, L"刷新公告");
+        if (state->refreshFailed) {
+            SetWindowTextW(state->refresh, L"刷新失败");
+            SetTimer(window, 21, 1800, nullptr);
+        } else {
+            state->app->announcement = state->refreshed;
+            state->app->announcementLink =
+                utf8ToWide(state->app->announcement.link);
+            state->app->announcementLinkText =
+                utf8ToWide(state->app->announcement.linkText);
+            SetWindowTextW(state->title,
+                           utf8ToWide(state->app->announcement.title).c_str());
+            SetWindowTextW(state->body,
+                           utf8ToWide(state->app->announcement.body).c_str());
+            SetWindowTextW(state->link,
+                           state->app->announcementLinkText.c_str());
+            if (state->app->announcement.link.empty()) {
+                ShowWindow(state->link, SW_HIDE);
+            } else {
+                SetWindowTextW(state->link,
+                               state->app->announcement.linkText.empty()
+                                   ? L"查看详情"
+                                   : utf8ToWide(state->app->announcement.linkText).c_str());
+                ShowWindow(state->link, SW_SHOW);
+            }
+        }
+        return 0;
+    case WM_TIMER:
+        if (wParam == 21) {
+            KillTimer(window, 21);
+            SetWindowTextW(state->refresh, L"刷新公告");
             return 0;
         }
         break;
@@ -2723,6 +2788,7 @@ LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wP
         DestroyWindow(window);
         return 0;
     case WM_NCDESTROY:
+        if (state->refreshWorker.joinable()) state->refreshWorker.join();
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         return 0;
     }
