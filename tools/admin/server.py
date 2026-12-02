@@ -4,7 +4,9 @@
 # Python 3.5 compatible; standard library only.
 import base64
 import binascii
+import csv
 import hashlib
+import io
 import hmac
 import html
 import http.cookies
@@ -20,6 +22,8 @@ import urllib.parse
 
 CONFIG_PATH = '/etc/cruciblecpp-admin/config.json'
 DB_PATH = '/var/lib/cruciblecpp-admin/telemetry.db'
+ANNOUNCEMENT_PATH = '/www/wwwroot/hfsdr.cn/announcement.ini'
+START_TIME = int(time.time())
 PROJECT = 'CrucibleCpp'
 ONLINE_SECONDS = 300
 SESSION_SECONDS = 8 * 3600
@@ -84,6 +88,70 @@ def init_db():
     connection.execute('CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts)')
     connection.commit()
     connection.close()
+
+
+def _ini_escape(value):
+    return str(value).replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '')
+
+
+def _ini_unescape(value):
+    result = []
+    i = 0
+    while i < len(value):
+        if value[i] == '\\' and i + 1 < len(value):
+            nxt = value[i + 1]
+            if nxt == 'n':
+                result.append('\n')
+            elif nxt == '\\':
+                result.append('\\')
+            else:
+                result.append(nxt)
+            i += 2
+        else:
+            result.append(value[i])
+            i += 1
+    return ''.join(result)
+
+
+def read_announcement():
+    data = {'enabled': '1', 'id': '', 'title': '', 'body': '', 'link': '', 'link_text': ''}
+    try:
+        with open(ANNOUNCEMENT_PATH, 'r', encoding='utf-8') as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith(';') or line.startswith('#'):
+                    continue
+                if line.startswith('['):
+                    continue
+                if '=' not in line:
+                    continue
+                key, value = line.split('=', 1)
+                key = key.strip()
+                if key in data:
+                    data[key] = _ini_unescape(value.strip())
+    except OSError:
+        pass
+    return data
+
+
+def write_announcement(data):
+    lines = ['[announcement]']
+    for key in ('enabled', 'id', 'title', 'body', 'link', 'link_text'):
+        lines.append(key + '=' + _ini_escape(data.get(key, '')))
+    content = '\n'.join(lines) + '\n'
+    backup = ANNOUNCEMENT_PATH + '.bak'
+    try:
+        if os.path.exists(ANNOUNCEMENT_PATH):
+            with open(ANNOUNCEMENT_PATH, 'r', encoding='utf-8') as source:
+                old = source.read()
+            with open(backup, 'w', encoding='utf-8') as target:
+                target.write(old)
+        temporary = ANNOUNCEMENT_PATH + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as handle:
+            handle.write(content)
+        os.replace(temporary, ANNOUNCEMENT_PATH)
+    except OSError as error:
+        raise RuntimeError(str(error))
 
 
 def now():
@@ -282,6 +350,19 @@ DASHBOARD_PAGE = r'''<!doctype html>
 }
 * { box-sizing:border-box; }
 html,body { height:100%; }
+body[data-theme="ocean"] { --bg:#04101d; --bg2:#08182a; --panel:#0a1d2f; --panel2:#0d243a; --line:rgba(96,180,240,.18); --text:#eef8ff; --muted:#91b0c6; --accent:#4cc9ff; --accent2:#7cf5d0; --gold:#ffd27a; }
+body[data-theme="ember"] { --bg:#170b08; --bg2:#24100b; --panel:#2a120c; --panel2:#351811; --line:rgba(255,150,90,.19); --text:#fff3e8; --muted:#c2a394; --accent:#ff9a5c; --accent2:#ffd166; --gold:#ffd166; }
+body[data-theme="violet"] { --bg:#0d0817; --bg2:#160c24; --panel:#1b102b; --panel2:#241437; --line:rgba(180,140,255,.19); --text:#f7f0ff; --muted:#b4a1c9; --accent:#b88cff; --accent2:#6ee7ff; --gold:#f7c6ff; }
+body[data-theme="forest"] { --bg:#07140c; --bg2:#0a1d12; --panel:#0c2417; --panel2:#10301f; --line:rgba(184,242,94,.18); --text:#f0faea; --muted:#9db7a1; --accent:#b8f25e; --accent2:#4ce0b8; --gold:#f2c75c; }
+body[data-theme="light"] { --bg:#eef5f1; --bg2:#f7fbf8; --panel:#ffffff; --panel2:#e8f1ec; --line:rgba(7,59,58,.14); --text:#0b2b26; --muted:#5c756e; --accent:#087f78; --accent2:#6b9f3f; --gold:#a06a00; }
+body[data-theme="light"] .sidebar { background:linear-gradient(180deg,#e5f1eb,#dcebe4); }
+body[data-theme="light"] .topbar { background:rgba(247,251,248,.8); }
+body[data-theme="light"] .kpi, body[data-theme="light"] .panel { background:linear-gradient(145deg,#ffffff,#f2f8f4); }
+body[data-theme="light"] .nav button.active { color:#fff; }
+body[data-theme="light"] .toolbar input, body[data-theme="light"] .toolbar select { background:#fff; color:var(--text); }
+body[data-theme="light"] th { background:rgba(7,59,58,.04); }
+body[data-theme="light"] .logout { color:var(--muted); }
+.theme-select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 8px; font-size:11px; cursor:pointer; }
 body {
   margin:0; color:var(--text); background:
     radial-gradient(1100px 600px at 75% -15%,rgba(28,118,102,.3),transparent 65%),
@@ -387,6 +468,15 @@ td.muted { color:var(--muted); white-space:nowrap; }
 .empty { padding:40px 18px; color:var(--muted); text-align:center; font-size:12px; }
 .pager { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; color:var(--muted); font-size:11px; }
 .pager .btns { display:flex; gap:7px; }
+.version-list, .system-list { padding:15px 17px; display:flex; flex-direction:column; gap:11px; }
+.version-row { display:flex; align-items:center; gap:10px; font-size:11px; }
+.version-row .vname { width:58px; color:var(--muted); font-family:Consolas,monospace; }
+.version-row .bar { flex:1; height:6px; border-radius:5px; background:rgba(143,181,172,.12); overflow:hidden; }
+.version-row .bar i { display:block; height:100%; border-radius:5px; background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+.version-row .count { width:25px; text-align:right; color:var(--muted); }
+.system-row { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; border-bottom:1px solid rgba(89,184,167,.08); padding-bottom:8px; }
+.system-row:last-child { border-bottom:0; padding-bottom:0; }
+.system-row b { color:var(--text); font-weight:600; }
 .feedback-list { display:flex; flex-direction:column; }
 .fb { padding:16px 17px; border-bottom:1px solid rgba(89,184,167,.1); }
 .fb:last-child { border-bottom:0; }
@@ -398,6 +488,43 @@ td.muted { color:var(--muted); white-space:nowrap; }
 .filters { display:flex; gap:7px; padding:13px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
 .filters button { border:1px solid var(--line); background:transparent; color:var(--muted); border-radius:20px; padding:6px 12px; cursor:pointer; font-size:11px; }
 .filters button.active { color:#041713; background:var(--accent); border-color:var(--accent); font-weight:700; }
+.form-body { padding:18px; }
+.form-body label { display:block; color:var(--muted); font-size:11px; }
+.form-body input[type=text], .form-body input:not([type]), .form-body textarea {
+  width:100%; margin-top:6px; background:#071b18; border:1px solid var(--line); color:var(--text);
+  border-radius:8px; padding:10px 11px; outline:none; resize:vertical;
+}
+.form-body textarea { min-height:160px; line-height:1.6; }
+.form-body input:focus, .form-body textarea:focus { border-color:rgba(53,224,191,.65); }
+.form-grid { display:grid; grid-template-columns:1fr 1fr; gap:13px; margin:14px 0; }
+.form-grid label:first-child, .form-grid label:nth-child(3) { grid-column:span 1; }
+.form-body > label:last-of-type { margin-top:4px; }
+.check { display:flex !important; align-items:center; gap:8px; color:var(--text) !important; font-size:12px !important; }
+.check input { width:auto !important; margin:0 !important; }
+.form-actions { display:flex; align-items:center; gap:13px; margin-top:15px; }
+.form-note { color:var(--muted); font-size:10px; margin:13px 0 0; }
+.drawer-mask { position:fixed; inset:0; background:rgba(0,0,0,.5); opacity:0; pointer-events:none; transition:.25s; z-index:30; }
+.drawer-mask.open { opacity:1; pointer-events:auto; }
+.drawer {
+  position:fixed; top:0; right:0; width:min(560px,100%); height:100vh; z-index:31;
+  background:linear-gradient(180deg,var(--panel),var(--bg)); border-left:1px solid var(--line);
+  transform:translateX(105%); transition:.28s; display:flex; flex-direction:column; box-shadow:-20px 0 70px rgba(0,0,0,.4);
+}
+.drawer.open { transform:none; }
+.drawer-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 20px; border-bottom:1px solid var(--line); }
+.drawer-head h2 { margin:0; font-size:15px; }
+.drawer-head span { color:var(--muted); font-size:11px; }
+.drawer-body { overflow:auto; padding:18px 20px 40px; }
+.detail-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:18px; }
+.detail-cell { background:rgba(53,224,191,.04); border:1px solid var(--line); border-radius:10px; padding:11px 12px; }
+.detail-cell .k { color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.7px; }
+.detail-cell .v { font-size:15px; font-weight:700; margin-top:4px; word-break:break-all; }
+.drawer-section { margin-top:18px; }
+.drawer-section h3 { font-size:11px; color:var(--muted); letter-spacing:1px; text-transform:uppercase; margin:0 0 8px; }
+.event-row { display:flex; gap:10px; padding:8px 0; border-bottom:1px solid rgba(89,184,167,.08); font-size:11px; color:var(--muted); }
+.event-row b { color:var(--accent); font-weight:600; min-width:70px; }
+.drawer-fb { border:1px solid var(--line); border-radius:9px; padding:10px 12px; margin-bottom:8px; font-size:12px; white-space:pre-wrap; }
+.drawer-fb .meta { color:var(--muted); font-size:10px; margin-bottom:6px; }
 .toast {
   position:fixed; right:24px; bottom:24px; padding:11px 16px; border-radius:9px;
   background:#0d2e28; border:1px solid var(--line); color:var(--text); box-shadow:var(--shadow);
@@ -431,6 +558,7 @@ td.muted { color:var(--muted); white-space:nowrap; }
       <button data-view="overview" class="active"><span class="ico">◈</span>概览</button>
       <button data-view="users"><span class="ico">◎</span>用户</button>
       <button data-view="feedback"><span class="ico">✦</span>意见反馈<span id="fbBadge" class="pill gold" style="margin-left:auto;display:none"></span></button>
+      <button data-view="announcement"><span class="ico">◉</span>公告</button>
     </div>
     <div class="side-foot"><span class="live"><i></i>系统在线</span><br><b>STABLE</b> · v3.1.3 · <span id="sideTime"></span></div>
   </aside>
@@ -441,6 +569,14 @@ td.muted { color:var(--muted); white-space:nowrap; }
       <div class="top-actions">
         <span class="live"><i></i>实时</span>
         <span id="clock"></span>
+        <select class="theme-select" id="themeSelect" aria-label="主题颜色">
+          <option value="midnight">Midnight</option>
+          <option value="ocean">Ocean</option>
+          <option value="ember">Ember</option>
+          <option value="violet">Violet</option>
+          <option value="forest">Forest</option>
+          <option value="light">Light</option>
+        </select>
         <a class="logout" href="/admin/logout">退出</a>
       </div>
     </header>
@@ -455,13 +591,23 @@ td.muted { color:var(--muted); white-space:nowrap; }
         </div>
         <div class="grid2">
           <div class="panel">
-            <div class="panel-head"><h2>活动趋势</h2><span>最近 14 天事件</span></div>
+            <div class="panel-head"><h2>活动趋势</h2><span>事件趋势 <select class="theme-select" id="chartDays"><option value="7">7 天</option><option value="14" selected>14 天</option><option value="30">30 天</option></select></span></div>
             <div class="chart-wrap"><svg id="activityChart" viewBox="0 0 760 260" preserveAspectRatio="none"></svg></div>
             <div class="chart-legend"><span><i style="background:#35e0bf"></i>预处理</span><span><i style="background:#b8f25e"></i>启动</span></div>
           </div>
           <div class="panel">
             <div class="panel-head"><h2>最近活跃用户</h2><span>按最后活跃排序</span></div>
             <div class="online-list" id="recentUsers"></div>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="panel">
+            <div class="panel-head"><h2>版本分布</h2><span>按最后上报版本</span></div>
+            <div class="version-list" id="versionList"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>系统状态</h2><span>服务端实时信息</span></div>
+            <div class="system-list" id="systemInfo"></div>
           </div>
         </div>
         <div class="panel">
@@ -480,6 +626,7 @@ td.muted { color:var(--muted); white-space:nowrap; }
               <option value="first_seen">首次出现</option>
             </select>
             <button class="btn" id="userRefresh">刷新</button>
+            <a class="btn" href="/admin/export/users.csv">导出 CSV</a>
             <span id="userTotal" style="color:var(--muted);font-size:11px;margin-left:auto"></span>
           </div>
           <div id="usersTable"></div>
@@ -494,17 +641,47 @@ td.muted { color:var(--muted); white-space:nowrap; }
             <button data-status="read">已读</button>
             <button data-status="archived">已归档</button>
             <button class="btn" id="feedbackRefresh" style="margin-left:auto">刷新</button>
+            <a class="btn" href="/admin/export/feedback.csv">导出 CSV</a>
           </div>
           <div class="feedback-list" id="feedbackList"></div>
+        </div>
+      </section>
+      <section class="view" id="view-announcement" hidden>
+        <div class="panel">
+          <div class="panel-head"><h2>公告管理</h2><span>保存后客户端下次拉取生效</span></div>
+          <div class="form-body">
+            <label class="check"><input type="checkbox" id="annEnabled" checked> 启用公告</label>
+            <div class="form-grid">
+              <label>公告 ID<input id="annId" placeholder="留空自动生成"></label>
+              <label>链接文字<input id="annLinkText" placeholder="查看详情"></label>
+              <label>标题<input id="annTitle" placeholder="公告标题"></label>
+              <label>链接<input id="annLink" placeholder="https://..."></label>
+            </div>
+            <label>正文<textarea id="annBody" rows="9" placeholder="公告正文，支持换行"></textarea></label>
+            <div class="form-actions"><button class="btn primary" id="annSave">保存公告</button><span id="annStatus" class="muted"></span></div>
+            <p class="form-note">保存前会自动在服务器上保留一份 <code>announcement.ini.bak</code>。</p>
+          </div>
         </div>
       </section>
     </div>
   </div>
 </div>
+<div class="drawer-mask" id="drawerMask"></div>
+<aside class="drawer" id="userDrawer">
+  <div class="drawer-head"><div><h2 id="drawerTitle">用户详情</h2><span id="drawerSub">匿名安装</span></div><button class="btn" id="drawerClose">关闭</button></div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
 <div class="toast" id="toast"></div>
 <script>
 const $ = (s) => document.querySelector(s);
-const state = { view: 'overview', userPage: 1, userSearch: '', userSort: 'last_seen', feedbackStatus: '' };
+const state = { view: 'overview', userPage: 1, userSearch: '', userSort: 'last_seen', feedbackStatus: '', activity: null };
+function applyTheme(name) {
+  document.body.dataset.theme = name || 'midnight';
+  try { localStorage.setItem('cc-theme', document.body.dataset.theme); } catch (e) {}
+  $('#themeSelect').value = document.body.dataset.theme;
+  if (state.activity) drawChart(state.activity);
+}
+const savedTheme = (() => { try { return localStorage.getItem('cc-theme') || 'midnight'; } catch (e) { return 'midnight'; } })();
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = (ts) => {
   if (!ts) return '—';
@@ -525,19 +702,25 @@ function setView(view) {
   state.view = view;
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + view; });
-  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback']};
+  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback'], announcement:['公告管理','Publish the client announcement']};
   $('#pageTitle').textContent = titles[view][0];
   $('#pageSub').textContent = titles[view][1];
   if (view === 'overview') loadOverview();
   if (view === 'users') loadUsers();
   if (view === 'feedback') loadFeedback();
+  if (view === 'announcement') loadAnnouncement();
   $('#sidebar').classList.remove('open');
 }
 document.querySelectorAll('.nav button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 $('#menuBtn').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
 
 function drawChart(a) {
+  state.activity = a;
   const svg = $('#activityChart');
+  const style = getComputedStyle(document.body);
+  const accent = (style.getPropertyValue('--accent') || '#35e0bf').trim();
+  const accent2 = (style.getPropertyValue('--accent2') || '#b8f25e').trim();
+  const muted = (style.getPropertyValue('--muted') || '#8fb5ac').trim();
   const W = 760, H = 260, L = 28, R = 8, T = 12, B = 28;
   const max = Math.max(1, ...a.total);
   const x = (i) => L + (W - L - R) * (a.total.length <= 1 ? 0 : i / (a.total.length - 1));
@@ -550,12 +733,12 @@ function drawChart(a) {
   }
   const area = line(a.total) + ' L' + x(a.total.length - 1) + ' ' + (H - B) + ' L' + x(0) + ' ' + (H - B) + ' Z';
   const labels = a.days.map((d, i) => i % Math.ceil(a.days.length / 7) === 0 || i === a.days.length - 1
-    ? '<text x="' + x(i) + '" y="' + (H - 7) + '" fill="rgba(143,181,172,.8)" font-size="10" text-anchor="middle">' + esc(d) + '</text>' : '').join('');
-  const dots = a.total.map((v, i) => '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="2.5" fill="#35e0bf"><title>' + esc(a.days[i]) + ': ' + v + '</title></circle>').join('');
-  svg.innerHTML = '<defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#35e0bf" stop-opacity=".22"/><stop offset="1" stop-color="#35e0bf" stop-opacity="0"/></linearGradient></defs>' +
+    ? '<text x="' + x(i) + '" y="' + (H - 7) + '" fill="' + muted + '" opacity=".8" font-size="10" text-anchor="middle">' + esc(d) + '</text>' : '').join('');
+  const dots = a.total.map((v, i) => '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="2.5" fill="' + accent + '"><title>' + esc(a.days[i]) + ': ' + v + '</title></circle>').join('');
+  svg.innerHTML = '<defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + accent + '" stop-opacity=".22"/><stop offset="1" stop-color="' + accent + '" stop-opacity="0"/></linearGradient></defs>' +
     grid + '<path d="' + area + '" fill="url(#areaFill)"/>' +
-    '<path d="' + line(a.launch) + '" fill="none" stroke="#b8f25e" stroke-width="1.6" stroke-dasharray="4 5" opacity=".85"/>' +
-    '<path d="' + line(a.preprocess) + '" fill="none" stroke="#35e0bf" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="' + line(a.launch) + '" fill="none" stroke="' + accent2 + '" stroke-width="1.6" stroke-dasharray="4 5" opacity=".85"/>' +
+    '<path d="' + line(a.preprocess) + '" fill="none" stroke="' + accent + '" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
     dots + labels;
 }
 async function loadOverview() {
@@ -574,6 +757,18 @@ async function loadOverview() {
     const badge = $('#fbBadge');
     badge.textContent = d.feedback_new || '';
     badge.style.display = d.feedback_new ? 'inline-flex' : 'none';
+    const maxVersion = Math.max(1, ...(d.versions || []).map((v) => v.count));
+    $('#versionList').innerHTML = d.versions.length ? d.versions.map((v) =>
+      '<div class="version-row"><span class="vname">' + esc(v.version) + '</span><span class="bar"><i style="width:' + Math.max(3, v.count * 100 / maxVersion) + '%"></i></span><span class="count">' + v.count + '</span></div>'
+    ).join('') : '<div class="empty">暂无版本数据</div>';
+    const uptime = d.uptime || 0;
+    const uptimeText = uptime > 86400 ? Math.floor(uptime / 86400) + 'd ' + Math.floor((uptime % 86400) / 3600) + 'h' : Math.floor(uptime / 3600) + 'h ' + Math.floor((uptime % 3600) / 60) + 'm';
+    $('#systemInfo').innerHTML =
+      '<div class="system-row"><span>今日启动 / 预处理</span><b>' + d.today_launches + ' / ' + d.today_preprocess + '</b></div>' +
+      '<div class="system-row"><span>24h / 7d 事件</span><b>' + d.events_24h + ' / ' + d.events_7d + '</b></div>' +
+      '<div class="system-row"><span>反馈状态</span><b>待处理 ' + d.feedback_new + ' · 已读 ' + d.feedback_read + ' · 归档 ' + d.feedback_archived + '</b></div>' +
+      '<div class="system-row"><span>数据库大小</span><b>' + (d.db_size / 1024).toFixed(1) + ' KB</b></div>' +
+      '<div class="system-row"><span>服务运行时间</span><b>' + uptimeText + '</b></div>';
     const users = $('#recentUsers');
     users.innerHTML = d.recent_users.length ? d.recent_users.map((u) =>
       '<div class="online-row"><span class="dot"></span><span class="id">' + esc(u.id.slice(0, 12)) + '</span><span class="meta">' + fmt(u.last_seen) + '</span></div>'
@@ -583,7 +778,7 @@ async function loadOverview() {
       '<div class="fb"><div class="fb-top"><span class="pill ' + (f.status === 'new' ? 'gold' : '') + '">' + esc(f.status) + '</span><span class="fb-meta">' + esc(f.user_id.slice(0, 12)) + ' · ' + fmt(f.created_at) + '</span></div><div class="fb-msg">' + esc(f.message) + '</div></div>'
     ).join('') : '<div class="empty">还没有用户提交反馈</div>';
     $('#recentFeedbackCount').textContent = d.feedback_new + ' 条待处理';
-    const a = await api('/admin/api/activity?days=14');
+    const a = await api('/admin/api/activity?days=' + ($('#chartDays').value || 14));
     drawChart(a);
   } catch (e) { toast('加载概览失败'); }
 }
@@ -594,8 +789,9 @@ async function loadUsers() {
     state.userPage = d.page;
     $('#userTotal').textContent = '共 ' + d.total + ' 位用户';
     $('#usersTable').innerHTML = d.rows.length ? '<table><thead><tr><th>匿名 ID</th><th>最后活跃</th><th>启动</th><th>预处理</th><th>版本</th><th>平台</th><th>状态</th></tr></thead><tbody>' +
-      d.rows.map((u) => '<tr><td class="mono" title="' + esc(u.id) + '">' + esc(u.id.slice(0, 12)) + '</td><td class="muted">' + fmt(u.last_seen) + '</td><td class="num">' + u.launches + '</td><td class="num">' + u.preprocesses + '</td><td>' + esc(u.last_version || '—') + '</td><td class="muted">' + esc(u.platform || '—') + '</td><td><span class="pill ' + (u.last_seen >= d.online_cutoff ? 'on' : '') + '">' + (u.last_seen >= d.online_cutoff ? '在线' : '离线') + '</span></td></tr>').join('') + '</tbody></table>' :
+      d.rows.map((u) => '<tr data-user="' + esc(u.id) + '" style="cursor:pointer"><td class="mono" title="' + esc(u.id) + '">' + esc(u.id.slice(0, 12)) + '</td><td class="muted">' + fmt(u.last_seen) + '</td><td class="num">' + u.launches + '</td><td class="num">' + u.preprocesses + '</td><td>' + esc(u.last_version || '—') + '</td><td class="muted">' + esc(u.platform || '—') + '</td><td><span class="pill ' + (u.last_seen >= d.online_cutoff ? 'on' : '') + '">' + (u.last_seen >= d.online_cutoff ? '在线' : '离线') + '</span></td></tr>').join('') + '</tbody></table>' :
       '<div class="empty">没有匹配用户</div>';
+    document.querySelectorAll('#usersTable [data-user]').forEach((row) => row.addEventListener('click', () => openUser(row.dataset.user)));
     const pages = Math.max(1, Math.ceil(d.total / d.limit));
     $('#userPageInfo').textContent = '第 ' + d.page + ' / ' + pages + ' 页';
     $('#userPrev').disabled = d.page <= 1;
@@ -637,6 +833,71 @@ $('#userRefresh').addEventListener('click', loadUsers);
 $('#feedbackRefresh').addEventListener('click', loadFeedback);
 $('#userPrev').addEventListener('click', () => { if (state.userPage > 1) { state.userPage--; loadUsers(); } });
 $('#userNext').addEventListener('click', () => { state.userPage++; loadUsers(); });
+async function openUser(id) {
+  try {
+    const d = await api('/admin/api/user?id=' + encodeURIComponent(id));
+    const u = d.user;
+    $('#drawerTitle').textContent = id.slice(0, 12);
+    $('#drawerSub').textContent = u.platform || 'anonymous installation';
+    const events = d.events.length ? d.events.map((e) =>
+      '<div class="event-row"><b>' + esc(e.event) + '</b><span>' + fmt(e.ts) + '</span></div>').join('') : '<div class="empty" style="padding:12px 0">暂无事件</div>';
+    const feedback = d.feedback.length ? d.feedback.map((f) =>
+      '<div class="drawer-fb"><div class="meta">' + fmt(f.created_at) + ' · ' + esc(f.status) + '</div>' + esc(f.message) + '</div>').join('') : '<div class="empty" style="padding:12px 0">暂无反馈</div>';
+    $('#drawerBody').innerHTML =
+      '<div class="detail-grid">' +
+      '<div class="detail-cell"><div class="k">启动次数</div><div class="v">' + u.launches + '</div></div>' +
+      '<div class="detail-cell"><div class="k">预处理次数</div><div class="v">' + u.preprocesses + '</div></div>' +
+      '<div class="detail-cell"><div class="k">首次出现</div><div class="v" style="font-size:11px">' + fmt(u.first_seen) + '</div></div>' +
+      '<div class="detail-cell"><div class="k">最后活跃</div><div class="v" style="font-size:11px">' + fmt(u.last_seen) + '</div></div>' +
+      '<div class="detail-cell"><div class="k">版本</div><div class="v" style="font-size:12px">' + esc(u.last_version || '—') + '</div></div>' +
+      '<div class="detail-cell"><div class="k">匿名 ID</div><div class="v" style="font-size:10px">' + esc(u.id) + '</div></div>' +
+      '</div>' +
+      '<div class="drawer-section"><h3>最近事件</h3>' + events + '</div>' +
+      '<div class="drawer-section"><h3>该用户反馈</h3>' + feedback + '</div>';
+    $('#userDrawer').classList.add('open');
+    $('#drawerMask').classList.add('open');
+  } catch (e) { toast('加载用户详情失败'); }
+}
+function closeDrawer() { $('#userDrawer').classList.remove('open'); $('#drawerMask').classList.remove('open'); }
+$('#drawerClose').addEventListener('click', closeDrawer);
+$('#drawerMask').addEventListener('click', closeDrawer);
+async function loadAnnouncement() {
+  try {
+    const d = await api('/admin/api/announcement');
+    const a = d.announcement;
+    $('#annEnabled').checked = a.enabled === '1';
+    $('#annId').value = a.id || '';
+    $('#annTitle').value = a.title || '';
+    $('#annBody').value = a.body || '';
+    $('#annLink').value = a.link || '';
+    $('#annLinkText').value = a.link_text || '';
+    $('#annStatus').textContent = '已加载';
+  } catch (e) { toast('加载公告失败'); }
+}
+$('#annSave').addEventListener('click', async () => {
+  const payload = {
+    enabled: $('#annEnabled').checked ? '1' : '0',
+    id: $('#annId').value.trim(),
+    title: $('#annTitle').value.trim(),
+    body: $('#annBody').value,
+    link: $('#annLink').value.trim(),
+    link_text: $('#annLinkText').value.trim()
+  };
+  if (!payload.title || !payload.body) { toast('标题和正文不能为空'); return; }
+  try {
+    $('#annSave').disabled = true;
+    const d = await api('/admin/api/announcement', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    $('#annId').value = d.announcement.id;
+    $('#annStatus').textContent = '已保存 · ' + new Date().toLocaleTimeString('zh-CN');
+    toast('公告已保存');
+  } catch (e) { toast('保存公告失败'); }
+  finally { $('#annSave').disabled = false; }
+});
+$('#chartDays').addEventListener('change', async () => {
+  try { drawChart(await api('/admin/api/activity?days=' + $('#chartDays').value)); } catch (e) { toast('加载趋势失败'); }
+});
+$('#themeSelect').addEventListener('change', (e) => applyTheme(e.target.value));
+applyTheme(savedTheme);
 function clock() {
   const d = new Date();
   $('#clock').textContent = d.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'});
@@ -671,6 +932,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = parsed.path
         if path == '/admin':
             return redirect(self, '/admin/')
+        if path in ('/admin/export/users.csv', '/admin/export/feedback.csv'):
+            return self.export_csv(path)
         if path.startswith('/admin/api/'):
             return self.handle_admin_api(parsed)
         if path == '/admin/':
@@ -713,6 +976,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.api_users(query)
         if path == '/admin/api/feedback':
             return self.api_feedback(query)
+        if path == '/admin/api/user':
+            return self.api_user_detail(query)
+        if path == '/admin/api/announcement':
+            return json_response(self, 200, {'ok': True, 'announcement': read_announcement()})
         return json_response(self, 404, {'ok': False, 'error': 'not found'})
 
     def api_overview(self):
@@ -729,8 +996,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         events_7 = connection.execute('SELECT COUNT(*) FROM events WHERE ts >= ?', (stamp - 7 * 86400,)).fetchone()[0]
         feedback_total = connection.execute('SELECT COUNT(*) FROM feedback').fetchone()[0]
         feedback_new = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='new'").fetchone()[0]
+        feedback_read = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='read'").fetchone()[0]
+        feedback_archived = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='archived'").fetchone()[0]
         gui_users = connection.execute("SELECT COUNT(*) FROM users WHERE platform LIKE 'gui/%'").fetchone()[0]
         cli_users = connection.execute("SELECT COUNT(*) FROM users WHERE platform LIKE 'cli/%'").fetchone()[0]
+        today_start = stamp // 86400 * 86400
+        today_launches = connection.execute("SELECT COUNT(*) FROM events WHERE event='launch' AND ts >= ?", (today_start,)).fetchone()[0]
+        today_preprocess = connection.execute("SELECT COUNT(*) FROM events WHERE event='preprocess' AND ts >= ?", (today_start,)).fetchone()[0]
         versions = [dict(row) for row in connection.execute(
             "SELECT COALESCE(last_version,'—') AS version, COUNT(*) AS count FROM users GROUP BY version ORDER BY count DESC LIMIT 5").fetchall()]
         recent = [dict(row) for row in connection.execute(
@@ -744,7 +1016,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'active_24h': active_24, 'active_7d': active_7,
             'events_24h': events_24, 'events_7d': events_7,
             'feedback_total': feedback_total, 'feedback_new': feedback_new,
+            'feedback_read': feedback_read, 'feedback_archived': feedback_archived,
             'gui_users': gui_users, 'cli_users': cli_users,
+            'today_launches': today_launches, 'today_preprocess': today_preprocess,
+            'db_size': os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0,
+            'uptime': stamp - START_TIME,
             'versions': versions, 'recent_users': recent,
             'recent_feedback': feedback_recent,
         })
@@ -825,6 +1101,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         'counts': counts,
                                         'rows': [dict(row) for row in rows]})
 
+    def api_user_detail(self, query):
+        ident = (query.get('id') or [''])[0][:64]
+        if not ident:
+            return json_response(self, 400, {'ok': False, 'error': 'missing id'})
+        connection = db_connect()
+        user = connection.execute('SELECT * FROM users WHERE id=?', (ident,)).fetchone()
+        if not user:
+            connection.close()
+            return json_response(self, 404, {'ok': False, 'error': 'not found'})
+        events = connection.execute(
+            'SELECT event, ts FROM events WHERE user_id=? ORDER BY ts DESC LIMIT 80',
+            (ident,)).fetchall()
+        feedback = connection.execute(
+            'SELECT id, message, created_at, version, platform, status FROM feedback WHERE user_id=? ORDER BY created_at DESC LIMIT 30',
+            (ident,)).fetchall()
+        connection.close()
+        return json_response(self, 200, {'ok': True, 'user': dict(user),
+                                        'events': [dict(row) for row in events],
+                                        'feedback': [dict(row) for row in feedback]})
+
+    def export_csv(self, path):
+        if not current_session(self):
+            return send(self, 401, 'unauthorized', 'text/plain; charset=utf-8')
+        connection = db_connect()
+        output = io.StringIO()
+        writer = csv.writer(output)
+        if path.endswith('users.csv'):
+            writer.writerow(['anonymous_id', 'first_seen', 'last_seen', 'launches',
+                             'preprocesses', 'last_version', 'platform'])
+            for row in connection.execute(
+                    'SELECT id, first_seen, last_seen, launches, preprocesses, last_version, platform FROM users ORDER BY last_seen DESC'):
+                writer.writerow([row['id'], time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(row['first_seen'])),
+                                 time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(row['last_seen'])),
+                                 row['launches'], row['preprocesses'], row['last_version'] or '', row['platform'] or ''])
+            filename = 'cruciblecpp-users.csv'
+        else:
+            writer.writerow(['id', 'created_at', 'anonymous_id', 'status', 'version', 'platform', 'message'])
+            for row in connection.execute(
+                    'SELECT id, created_at, user_id, status, version, platform, message FROM feedback ORDER BY created_at DESC'):
+                writer.writerow([row['id'], time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(row['created_at'])),
+                                 row['user_id'], row['status'], row['version'] or '', row['platform'] or '', row['message']])
+            filename = 'cruciblecpp-feedback.csv'
+        connection.close()
+        data = output.getvalue().encode('utf-8-sig')
+        return send(self, 200, data, 'text/csv; charset=utf-8',
+                    [('Content-Disposition', 'attachment; filename="' + filename + '"')])
+
     def handle_admin_api_post(self, parsed):
         if not current_session(self):
             return json_response(self, 401, {'ok': False, 'error': 'unauthorized'})
@@ -836,9 +1159,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return json_response(self, 400, {'ok': False, 'error': 'invalid body'})
         try:
             payload = json.loads(self.rfile.read(length).decode('utf-8', 'replace'))
-            feedback_id = int(payload.get('id', 0))
         except Exception:
             return json_response(self, 400, {'ok': False, 'error': 'invalid json'})
+        if parsed.path == '/admin/api/announcement':
+            data = {
+                'enabled': '1' if str(payload.get('enabled', '1')) in ('1', 'true', 'yes', 'on') else '0',
+                'id': str(payload.get('id', '')).strip()[:64] or str(now()),
+                'title': str(payload.get('title', '')).strip()[:200],
+                'body': str(payload.get('body', ''))[:8000],
+                'link': str(payload.get('link', '')).strip()[:500],
+                'link_text': str(payload.get('link_text', '')).strip()[:80],
+            }
+            if not data['title'] or not data['body']:
+                return json_response(self, 400, {'ok': False, 'error': 'title and body required'})
+            try:
+                write_announcement(data)
+            except RuntimeError as error:
+                return json_response(self, 500, {'ok': False, 'error': str(error)})
+            return json_response(self, 200, {'ok': True, 'announcement': data})
+        try:
+            feedback_id = int(payload.get('id', 0))
+        except Exception:
+            return json_response(self, 400, {'ok': False, 'error': 'invalid id'})
         connection = db_connect()
         if parsed.path == '/admin/api/feedback/status':
             status = str(payload.get('status', 'new'))
