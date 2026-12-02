@@ -315,36 +315,35 @@ LOGIN_PAGE = r'''<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CrucibleCpp Console · Sign in</title>
 <style>
-:root { --bg:#061311; --panel:#0b2621; --line:rgba(89,184,167,.2); --text:#edf9f5; --muted:#8fb5ac; --accent:#35e0bf; --accent2:#b8f25e; --danger:#ff8b84; }
+:root { --bg:#ffffff; --panel:#ffffff; --line:#dddddd; --text:#111111; --muted:#666666; --accent:#111111; --accent2:#777777; --danger:#111111; }
 * { box-sizing:border-box; }
 body {
   margin:0; min-height:100vh; display:grid; place-items:center; color:var(--text);
-  background:radial-gradient(1000px 700px at 80% -10%,rgba(30,130,112,.32),transparent 65%),
-             radial-gradient(700px 500px at 0% 105%,rgba(184,242,94,.07),transparent 60%),var(--bg);
+  background:#ffffff;
   font:14px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;
 }
 .shell {
   width:min(960px,calc(100% - 32px)); display:grid; grid-template-columns:1.1fr .9fr;
   border:1px solid var(--line); border-radius:22px; overflow:hidden;
-  box-shadow:0 30px 100px rgba(0,0,0,.48); background:rgba(7,24,21,.74);
+  box-shadow:0 18px 55px rgba(0,0,0,.08); background:#ffffff;
 }
-.brandside { padding:46px 44px; background:linear-gradient(150deg,rgba(18,66,57,.9),rgba(5,19,16,.96)); position:relative; overflow:hidden; }
-.brandside:after { content:""; position:absolute; width:340px; height:340px; right:-120px; bottom:-160px; border-radius:50%; background:radial-gradient(circle,rgba(53,224,191,.2),transparent 68%); }
-.logo { width:48px; height:48px; border-radius:13px; display:grid; place-items:center; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#03130f; font-weight:900; font-size:21px; }
+.brandside { padding:46px 44px; background:#fafafa; border-right:1px solid #eeeeee; position:relative; overflow:hidden; }
+.brandside:after { display:none; }
+.logo { width:48px; height:48px; border-radius:13px; display:grid; place-items:center; background:#ffffff; color:#111111; border:1px solid #111111; font-weight:900; font-size:21px; }
 .brandside h1 { margin:22px 0 8px; font-size:30px; letter-spacing:-.7px; }
 .brandside p { margin:0; color:var(--muted); max-width:360px; }
 .features { list-style:none; padding:0; margin:32px 0 0; display:grid; gap:13px; position:relative; z-index:1; }
-.features li { display:flex; gap:10px; align-items:flex-start; color:#cfe9e2; font-size:13px; }
+.features li { display:flex; gap:10px; align-items:flex-start; color:#666666; font-size:13px; }
 .features i { width:7px; height:7px; border-radius:50%; background:var(--accent); margin-top:7px; box-shadow:0 0 10px rgba(53,224,191,.7); }
-.logincard { padding:48px 42px; display:flex; flex-direction:column; justify-content:center; background:rgba(8,28,24,.85); }
-.logincard .eyebrow { color:var(--accent); font-size:10px; letter-spacing:2px; text-transform:uppercase; }
+.logincard { padding:48px 42px; display:flex; flex-direction:column; justify-content:center; background:#ffffff; }
+.logincard .eyebrow { color:#555555; font-size:10px; letter-spacing:2px; text-transform:uppercase; }
 .logincard h2 { margin:8px 0 5px; font-size:23px; }
 .logincard .sub { color:var(--muted); font-size:12px; margin-bottom:27px; }
 label { display:block; color:var(--muted); font-size:12px; margin-bottom:7px; }
-input { width:100%; padding:13px 14px; border-radius:10px; border:1px solid var(--line); background:#041612; color:var(--text); outline:none; font-size:16px; }
-input:focus { border-color:rgba(53,224,191,.7); box-shadow:0 0 0 3px rgba(53,224,191,.1); }
-button { margin-top:17px; width:100%; padding:13px; border:0; border-radius:10px; background:linear-gradient(135deg,var(--accent),#9cf2d6); color:#041713; font-weight:800; font-size:14px; cursor:pointer; }
-button:hover { filter:brightness(1.06); }
+input { width:100%; padding:13px 14px; border-radius:10px; border:1px solid #cccccc; background:#ffffff; color:#111111; outline:none; font-size:16px; }
+input:focus { border-color:#111111; box-shadow:none; }
+button { margin-top:17px; width:100%; padding:13px; border:0; border-radius:10px; background:#111111; color:#ffffff; font-weight:800; font-size:14px; cursor:pointer; }
+button:hover { background:#333333; }
 .err { color:var(--danger); font-size:12px; margin-top:12px; }
 .foot { color:var(--muted); font-size:10px; margin-top:25px; }
 @media(max-width:760px) { .shell { grid-template-columns:1fr; } .brandside { padding:30px 26px; } .brandside h1 { font-size:24px; } .features { display:none; } .logincard { padding:32px 26px; } }
@@ -629,7 +628,7 @@ td.muted { color:var(--muted); white-space:nowrap; }
 }
 </style>
 </head>
-<body>
+<body data-theme="white">
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <div class="brand"><div class="logo">C</div><div><b>CrucibleCpp</b><small>Control Center</small></div></div>
@@ -784,7 +783,7 @@ function applyTheme(name) {
   $('#themeSelect').value = document.body.dataset.theme;
   if (state.activity) drawChart(state.activity);
 }
-const savedTheme = (() => { try { return localStorage.getItem('cc-theme') || 'midnight'; } catch (e) { return 'midnight'; } })();
+const savedTheme = (() => { try { return localStorage.getItem('cc-theme') || 'white'; } catch (e) { return 'white'; } })();
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = (ts) => {
   if (!ts) return '—';
