@@ -64,6 +64,14 @@ def init_db():
         event TEXT NOT NULL,
         ts INTEGER NOT NULL
     )''')
+    connection.execute('''CREATE TABLE IF NOT EXISTS feedback (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        message TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        version TEXT,
+        platform TEXT
+    )''')
     connection.execute('CREATE INDEX IF NOT EXISTS idx_users_seen ON users(last_seen)')
     connection.execute('CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts)')
     connection.commit()
@@ -198,10 +206,11 @@ DASHBOARD_PAGE = '''<!doctype html>
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -20%,#0e3d36 0,#061514 55%);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100vh}
 .wrap{max-width:1180px;margin:0 auto;padding:32px 22px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.brand{font-weight:700;font-size:22px;letter-spacing:.4px}.brand small{display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:3px}
 .logout{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-size:13px}.logout:hover{color:var(--text);border-color:var(--accent)}
-.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}.card{background:rgba(13,43,40,.9);border:1px solid var(--line);border-radius:15px;padding:18px 18px 16px;min-height:112px;box-shadow:0 12px 36px rgba(0,0,0,.18)}
+.cards{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:22px}.card{background:rgba(13,43,40,.9);border:1px solid var(--line);border-radius:15px;padding:18px 18px 16px;min-height:112px;box-shadow:0 12px 36px rgba(0,0,0,.18)}
 .card .k{color:var(--muted);font-size:12px;letter-spacing:.4px;text-transform:uppercase}.card .v{font-size:32px;font-weight:700;line-height:1.15;margin-top:10px;color:var(--text)}.card .v.accent{color:var(--accent)}.card .v.gold{color:var(--gold)}
 .panel{background:rgba(13,43,40,.9);border:1px solid var(--line);border-radius:15px;overflow:hidden}.panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}.panel-head h2{font-size:15px;margin:0}.panel-head span{color:var(--muted);font-size:12px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:13px 20px;border-bottom:1px solid rgba(29,74,68,.6);font-size:13px;white-space:nowrap}th{color:var(--muted);font-weight:500;font-size:11px;letter-spacing:.5px;text-transform:uppercase;background:var(--panel2)}tr:hover td{background:rgba(39,212,181,.035)}td.id{font-family:Consolas,monospace;color:var(--accent)}td.num{font-variant-numeric:tabular-nums;font-weight:600}td.time{color:var(--muted)}.empty{padding:36px 20px;color:var(--muted);text-align:center}.note{margin-top:16px;color:var(--muted);font-size:12px}
+.feedback-message{white-space:pre-wrap;word-break:break-word;min-width:280px;max-width:620px;font-size:13px;line-height:1.55}
 @media(max-width:820px){.cards{grid-template-columns:repeat(2,1fr)}.wrap{padding:20px 14px 40px}table{display:block;overflow-x:auto}th,td{padding:11px 14px}}
 </style></head><body><div class="wrap">
 <div class="top"><div class="brand">CrucibleCpp 管理后台<small>实时用户数按最近 5 分钟活跃计算 · 每 15 秒刷新</small></div><a class="logout" href="/admin/logout">退出</a></div>
@@ -210,9 +219,11 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:13px 20p
 <div class="card"><div class="k">累计用户</div><div class="v">{{USERS}}</div></div>
 <div class="card"><div class="k">GUI/CLI 启动</div><div class="v gold">{{LAUNCHES}}</div></div>
 <div class="card"><div class="k">预处理次数</div><div class="v">{{PREPROC}}</div></div>
+<div class="card"><div class="k">意见反馈</div><div class="v gold">{{FEEDBACK_COUNT}}</div></div>
 </div>
 <div class="panel"><div class="panel-head"><h2>用户明细</h2><span>共 {{USERS}} 位用户</span></div>{{ROWS}}</div>
-<div class="note">本页面只统计客户端主动上报的匿名安装 ID、启动次数和预处理次数，不包含源文件路径或内容。</div>
+<div class="panel" style="margin-top:18px"><div class="panel-head"><h2>意见反馈</h2><span>共 {{FEEDBACK_COUNT}} 条</span></div>{{FEEDBACK_ROWS}}</div>
+<div class="note">本页面只统计客户端主动上报的匿名安装 ID、启动次数和预处理次数；反馈区显示用户主动提交的内容。不包含源文件路径或文件内容。</div>
 </div></body></html>'''
 
 
@@ -229,6 +240,8 @@ def render_dashboard():
     launches = connection.execute('SELECT COALESCE(SUM(launches),0) FROM users').fetchone()[0]
     preprocess = connection.execute('SELECT COALESCE(SUM(preprocesses),0) FROM users').fetchone()[0]
     rows = connection.execute('SELECT * FROM users ORDER BY last_seen DESC LIMIT 500').fetchall()
+    feedback_rows = connection.execute('SELECT * FROM feedback ORDER BY created_at DESC LIMIT 500').fetchall()
+    feedback_count = connection.execute('SELECT COUNT(*) FROM feedback').fetchone()[0]
     connection.close()
     if rows:
         pieces = ['<table><thead><tr><th>匿名 ID</th><th>首次出现</th><th>最后活跃</th><th>启动</th><th>预处理</th><th>版本</th><th>平台</th></tr></thead><tbody>']
@@ -244,8 +257,23 @@ def render_dashboard():
         table = ''.join(pieces)
     else:
         table = '<div class="empty">还没有客户端上报数据。</div>'
+    if feedback_rows:
+        feedback_pieces = ['<table><thead><tr><th>时间</th><th>匿名 ID</th><th>版本 / 平台</th><th>反馈内容</th></tr></thead><tbody>']
+        for row in feedback_rows:
+            ident = html.escape(row['user_id'])
+            shown = ident[:12] + ('…' if len(ident) > 12 else '')
+            created = time.strftime('%Y-%m-%d %H:%M', time.localtime(row['created_at']))
+            version = html.escape(row['version'] or '—')
+            platform = html.escape(row['platform'] or '—')
+            message = html.escape(row['message']).replace('\n', '<br>')
+            feedback_pieces.append('<tr><td class="time">%s</td><td class="id" title="%s">%s</td><td>%s / %s</td><td class="feedback-message">%s</td></tr>' % (created, ident, shown, version, platform, message))
+        feedback_pieces.append('</tbody></table>')
+        feedback_table = ''.join(feedback_pieces)
+    else:
+        feedback_table = '<div class="empty">还没有用户提交反馈。</div>'
     page = DASHBOARD_PAGE.replace('{{ONLINE}}', str(online)).replace('{{USERS}}', str(users))
     page = page.replace('{{LAUNCHES}}', str(launches)).replace('{{PREPROC}}', str(preprocess)).replace('{{ROWS}}', table)
+    page = page.replace('{{FEEDBACK_COUNT}}', str(feedback_count)).replace('{{FEEDBACK_ROWS}}', feedback_table)
     return page
 
 
@@ -278,6 +306,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.handle_login()
         if parsed.path == '/api/telemetry':
             return self.handle_telemetry()
+        if parsed.path == '/api/feedback':
+            return self.handle_feedback()
         return send(self, 404, 'not found', 'text/plain; charset=utf-8')
 
     def handle_login(self):
@@ -330,6 +360,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 connection.execute('UPDATE users SET last_seen=?, preprocesses=preprocesses+1, last_version=?, platform=? WHERE id=?', (stamp, version, product + '/' + platform, ident))
             connection.execute('INSERT INTO events (user_id, event, ts) VALUES (?, ?, ?)', (ident, event, stamp))
+            connection.commit()
+            connection.close()
+        return send(self, 204, b'', 'text/plain; charset=utf-8')
+
+    def handle_feedback(self):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            return send(self, 400, '{"ok":false}', 'application/json; charset=utf-8')
+        raw = self.rfile.read(length).decode('utf-8', 'replace')
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            return send(self, 400, '{"ok":false}', 'application/json; charset=utf-8')
+        ident = str(payload.get('id', ''))[:64]
+        message = str(payload.get('message', '')).strip()
+        version = str(payload.get('version', ''))[:32]
+        platform = str(payload.get('platform', ''))[:32]
+        if len(ident) < 8 or not all(ch.isalnum() or ch in '-_' for ch in ident):
+            return send(self, 400, '{"ok":false}', 'application/json; charset=utf-8')
+        if not message or len(message) > 4000:
+            return send(self, 400, '{"ok":false}', 'application/json; charset=utf-8')
+        stamp = now()
+        with DB_LOCK:
+            connection = db_connect()
+            connection.execute('INSERT INTO feedback (user_id, message, created_at, version, platform) VALUES (?, ?, ?, ?, ?)', (ident, message, stamp, version, 'gui/' + platform))
             connection.commit()
             connection.close()
         return send(self, 204, b'', 'text/plain; charset=utf-8')

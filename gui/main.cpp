@@ -176,8 +176,8 @@ std::vector<UiThemePreset> uiThemePresets() {
 
 constexpr wchar_t kAgreementText[] = LR"AGREEMENT(CrucibleCpp 用户协议
 
-协议版本：3.0
-生效日期：2026 年 12 月 2 日
+协议版本：3.1
+生效日期：2026 年 12 月 3 日
 开发者：BA3RZL
 适用范围：CrucibleCpp 官方 CLI、Windows GUI、源代码、文档及发行文件
 
@@ -294,6 +294,8 @@ GCC 路径、C++ 标准、PCH、行标记、注释等设置；
 GUI 启动次数。
 
 这些本地设置写入 %APPDATA%\CrucibleCpp\settings.ini，并镜像到 HKEY_CURRENT_USER\Software\CrucibleCpp\Settings。
+
+用户主动提交意见反馈时，反馈正文会连同匿名安装 ID、软件版本和平台一起发送到 https://hfsdr.cn/api/feedback，并保存在管理后台，供开发者查看和处理。请不要在反馈中填写密码、密钥、源代码或其他敏感信息。
 
 你可以在设置中执行“重置本地缓存”，删除本地设置、协议状态和匿名安装 ID；下次启动会生成新的匿名 ID。
 
@@ -631,6 +633,74 @@ std::string fetchAnnouncementText() {
     WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session);
     return result;
+}
+
+
+
+std::string feedbackEscape(const std::string& value) {
+    std::string result;
+    result.reserve(value.size() + 16);
+    for (char ch : value) {
+        switch (ch) {
+        case '\\': result += "\\\\"; break;
+        case '"': result += "\\\""; break;
+        case '\n': result += "\\n"; break;
+        case '\r': result += "\\r"; break;
+        case '\t': result += "\\t"; break;
+        default: result.push_back(ch); break;
+        }
+    }
+    return result;
+}
+
+bool submitFeedback(const std::wstring& id, const std::string& message) {
+    std::string ident;
+    ident.reserve(id.size());
+    for (wchar_t ch : id) {
+        if (ch < 128) ident.push_back(static_cast<char>(ch));
+    }
+    const std::string body =
+        std::string("{\"id\":\"") + feedbackEscape(ident) +
+        "\",\"message\":\"" + feedbackEscape(message) +
+        "\",\"version\":\"" + "3.1.4" +
+        "\",\"platform\":\"windows-x64\"}";
+    HINTERNET session = WinHttpOpen(
+        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return false;
+    WinHttpSetTimeouts(session, 4000, 4000, 4000, 8000);
+    HINTERNET connection = WinHttpConnect(session, kAnnouncementHost,
+                                          INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!connection) {
+        WinHttpCloseHandle(session);
+        return false;
+    }
+    HINTERNET request = WinHttpOpenRequest(
+        connection, L"POST", L"/api/feedback", nullptr, WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    bool ok = false;
+    if (request) {
+        const std::wstring headers = L"Content-Type: application/json\r\n";
+        ok = WinHttpSendRequest(request, headers.c_str(),
+                                static_cast<DWORD>(-1L),
+                                const_cast<char*>(body.data()),
+                                static_cast<DWORD>(body.size()),
+                                static_cast<DWORD>(body.size()), 0) != FALSE &&
+             WinHttpReceiveResponse(request, nullptr) != FALSE;
+        if (ok) {
+            DWORD status = 0;
+            DWORD size = sizeof(status);
+            WinHttpQueryHeaders(request,
+                                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
+                                WINHTTP_NO_HEADER_INDEX);
+            ok = status >= 200 && status < 300;
+        }
+        WinHttpCloseHandle(request);
+    }
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return ok;
 }
 
 struct UpdateInfo {
@@ -1763,7 +1833,7 @@ struct AppState {
     void loadSettings() {
         settings.begin();
         agreementAccepted = settings.flag(L"agreement", false) &&
-                            settings.get(L"agreementVersion") == L"3";
+                            settings.get(L"agreementVersion") == L"3.1";
         alwaysShowAnnouncement = settings.flag(L"alwaysShowAnnouncement", true);
         enableCompareGcc = settings.flag(L"enableCompareGcc", true);
         autoUpdateCheck = settings.flag(L"autoUpdateCheck", true);
@@ -3167,7 +3237,7 @@ LRESULT CALLBACK AgreementProc(HWND window, UINT message, WPARAM wParam, LPARAM 
         if (LOWORD(wParam) == IDOK) {
             state->accepted = true;
             state->app->settings.set(L"agreement", L"1");
-            state->app->settings.set(L"agreementVersion", L"3");
+            state->app->settings.set(L"agreementVersion", L"3.1");
             state->app->settings.save();
             DestroyWindow(window);
             return 0;
@@ -3526,6 +3596,11 @@ struct SettingsState {
     HWND spacingTrack = nullptr;
     HWND gapValue = nullptr;
     HWND gapTrack = nullptr;
+    HWND feedbackHeader = nullptr;
+    HWND feedbackEdit = nullptr;
+    HWND feedbackSubmit = nullptr;
+    HWND feedbackStatus = nullptr;
+    std::thread feedbackWorker;
     HWND themePreset = nullptr;
     HWND wheel = nullptr;
     HWND colorMode = nullptr;
@@ -3539,6 +3614,7 @@ struct SettingsState {
     HWND compareNote = nullptr;
     bool fontOpen = false;
     bool colorOpen = false;
+    bool feedbackOpen = false;
     bool fullScreenMode = false;
     bool fontDirty = false;
     RECT normalRect{};
@@ -3571,6 +3647,7 @@ int settingsExpandedHeight(const SettingsState* state) {
     int height = 460;
     if (state->fontOpen) height += 230;
     if (state->colorOpen) height += 360;
+    if (state->feedbackOpen) height += 230;
     return height;
 }
 
@@ -3602,12 +3679,24 @@ void layoutSettings(SettingsState* state, int width, int height) {
     if (state->colorOpen) {
         MoveWindow(state->themePreset, margin, y, width - 2 * margin, 200, TRUE);
         y += 32;
-        const int wheelHeight = std::min(240, std::max(160, height - y - 130));
+        const int feedbackReserve = 36 + (state->feedbackOpen ? 200 : 0);
+        const int wheelHeight = std::min(
+            240, std::max(120, height - y - 130 - feedbackReserve));
         MoveWindow(state->wheel, margin, y, width - 2 * margin, wheelHeight, TRUE);
         y += wheelHeight + 8;
         MoveWindow(state->colorMode, margin, y, 190, 32, TRUE);
         MoveWindow(state->applyColor, margin + 198, y, 150, 32, TRUE);
         MoveWindow(state->colorStatus, margin + 356, y + 5, width - 2 * margin - 356, 24, TRUE);
+        y += 44;
+    }
+    MoveWindow(state->feedbackHeader, margin, y, headerWidth, 34, TRUE);
+    y += row;
+    if (state->feedbackOpen) {
+        MoveWindow(state->feedbackEdit, margin, y, width - 2 * margin, 120, TRUE);
+        MoveWindow(state->feedbackSubmit, margin, y + 132, 130, 34, TRUE);
+        MoveWindow(state->feedbackStatus, margin + 144, y + 138,
+                   width - 2 * margin - 144, 24, TRUE);
+        y += 190;
     }
     const int footer = height - 54;
     MoveWindow(state->reset, margin, footer, 150, 34, TRUE);
@@ -3933,6 +4022,36 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                              WS_CHILD | SS_LEFT,
                                              378, 435, 270, 24, window, nullptr,
                                              state->app->instance, nullptr);
+        state->feedbackHeader = CreateWindowExW(
+            0, L"BUTTON", L"▶  意见反馈",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            22, 224, 260, 34, window, reinterpret_cast<HMENU>(4009),
+            state->app->instance, nullptr);
+        state->feedbackEdit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", L"",
+            WS_CHILD | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
+            22, 260, 600, 120, window, nullptr, state->app->instance, nullptr);
+        state->feedbackSubmit = CreateWindowExW(
+            0, L"BUTTON", L"提交反馈",
+            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+            22, 392, 130, 34, window, reinterpret_cast<HMENU>(4010),
+            state->app->instance, nullptr);
+        state->feedbackStatus = CreateWindowExW(
+            0, L"STATIC", L"",
+            WS_CHILD | SS_LEFT,
+            166, 398, 600, 24, window, nullptr, state->app->instance, nullptr);
+        SendMessageW(state->feedbackEdit, EM_SETLIMITTEXT, 4000, 0);
+        SendMessageW(state->feedbackHeader, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(state->feedbackEdit, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(state->feedbackSubmit, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        SendMessageW(state->feedbackStatus, WM_SETFONT,
+                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        ShowWindow(state->feedbackEdit, SW_HIDE);
+        ShowWindow(state->feedbackSubmit, SW_HIDE);
+        ShowWindow(state->feedbackStatus, SW_HIDE);
         state->reset = CreateWindowExW(0, L"BUTTON", L"重置本地缓存",
                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                                        22, 300, 150, 34, window,
@@ -4124,6 +4243,43 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                          SWP_NOMOVE | SWP_NOZORDER);
             return 0;
         }
+        if (LOWORD(wParam) == 4009) {
+            state->feedbackOpen = !state->feedbackOpen;
+            SetWindowTextW(state->feedbackHeader,
+                           state->feedbackOpen ? L"▼  意见反馈" : L"▶  意见反馈");
+            for (HWND control : {state->feedbackEdit, state->feedbackSubmit,
+                                 state->feedbackStatus}) {
+                ShowWindow(control, state->feedbackOpen ? SW_SHOW : SW_HIDE);
+            }
+            RECT work{};
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+            const int desired = std::min(settingsExpandedHeight(state),
+                                         static_cast<int>(work.bottom - work.top) - 40);
+            SetWindowPos(window, nullptr, 0, 0, 850, desired,
+                         SWP_NOMOVE | SWP_NOZORDER);
+            return 0;
+        }
+        if (LOWORD(wParam) == 4010 && !state->feedbackWorker.joinable()) {
+            const int length = GetWindowTextLengthW(state->feedbackEdit);
+            std::wstring message(static_cast<std::size_t>(std::max(0, length)) + 1, L'\0');
+            GetWindowTextW(state->feedbackEdit, message.data(), length + 1);
+            message.resize(static_cast<std::size_t>(std::max(0, length)));
+            const auto first = message.find_first_not_of(L" \t\r\n");
+            if (first == std::wstring::npos) {
+                SetWindowTextW(state->feedbackStatus, L"请先输入反馈内容。");
+                return 0;
+            }
+            const auto last = message.find_last_not_of(L" \t\r\n");
+            message = message.substr(first, last - first + 1);
+            EnableWindow(state->feedbackSubmit, FALSE);
+            SetWindowTextW(state->feedbackStatus, L"正在提交…");
+            state->feedbackWorker = std::thread([state, message]() {
+                const bool ok = submitFeedback(state->app->telemetryId,
+                                               wideToUtf8(message));
+                PostMessageW(state->window, WM_APP + 40, ok ? 1 : 0, 0);
+            });
+            return 0;
+        }
         if (LOWORD(wParam) == 4020 && HIWORD(wParam) == CBN_SELCHANGE) {
             const int preset = static_cast<int>(
                 SendMessageW(state->themePreset, CB_GETCURSEL, 0, 0));
@@ -4216,8 +4372,19 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         stopColorPickMode(state->app);
         DestroyWindow(window);
         return 0;
+    case WM_APP + 40:
+        if (state->feedbackWorker.joinable()) state->feedbackWorker.join();
+        EnableWindow(state->feedbackSubmit, TRUE);
+        if (wParam == 1) {
+            SetWindowTextW(state->feedbackEdit, L"");
+            SetWindowTextW(state->feedbackStatus, L"反馈已提交，谢谢！");
+        } else {
+            SetWindowTextW(state->feedbackStatus, L"提交失败，请稍后重试。");
+        }
+        return 0;
     case WM_NCDESTROY:
         KillTimer(window, 11);
+        if (state->feedbackWorker.joinable()) state->feedbackWorker.join();
         stopColorPickMode(state->app);
         state->app->settingsState = nullptr;
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
