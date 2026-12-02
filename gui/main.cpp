@@ -41,6 +41,7 @@ constexpr UINT kLayoutMessage = WM_APP + 2;
 constexpr UINT kAuxDoneMessage = WM_APP + 3;
 constexpr UINT kAnnouncementMessage = WM_APP + 4;
 constexpr UINT kUpdateAvailableMessage = WM_APP + 30;
+constexpr UINT kIdentityMessage = WM_APP + 50;
 constexpr int kMaxDisplayBytes = 8 * 1024 * 1024;
 constexpr wchar_t kAnnouncementHost[] = L"hfsdr.cn";
 constexpr wchar_t kAnnouncementPath[] = L"/announcement.ini";
@@ -176,7 +177,7 @@ std::vector<UiThemePreset> uiThemePresets() {
 
 constexpr wchar_t kAgreementText[] = LR"AGREEMENT(CrucibleCpp 用户协议
 
-协议版本：3.1
+协议版本：3.2
 生效日期：2026 年 12 月 3 日
 开发者：BA3RZL
 适用范围：CrucibleCpp 官方 CLI、Windows GUI、源代码、文档及发行文件
@@ -284,7 +285,9 @@ https://hfsdr.cn/api/telemetry
 平台（windows-x64）；
 前端类型（gui / cli）。
 
-匿名安装 ID 保存在本机注册表 HKEY_CURRENT_USER\Software\CrucibleCpp\Telemetry，不包含用户名、邮箱、机器名、IP 地址或硬件序列号。服务端不会在统计数据库中保存源码或文件内容。
+随机 ID 保存在本机注册表 HKEY_CURRENT_USER\Software\CrucibleCpp\Telemetry。为了让随机 ID 严格绑定当前设备，客户端会读取 Windows MachineGuid，并在本地计算 SHA-256 后仅上传不可逆的设备哈希；不会上传原始 MachineGuid、机器名、IP 地址或文件路径。设备哈希只用于建立“设备 ↔ 随机 ID”的一对一绑定，防止复制 ID 到其他设备。
+
+用户可选填写用户名并保存在服务端；用户名会在管理后台显示，且全局不可重复。用户不能自行修改随机 ID；只能在设置中提交更换申请，由管理员审批后由服务端生成新的随机 ID。服务端不会在统计数据库中保存源码或文件内容。
 
 本地还会保存：
 
@@ -297,7 +300,9 @@ GUI 启动次数。
 
 用户主动提交意见反馈时，反馈正文会连同匿名安装 ID、软件版本和平台一起发送到 https://hfsdr.cn/api/feedback，并保存在管理后台，供开发者查看和处理。请不要在反馈中填写密码、密钥、源代码或其他敏感信息。
 
-你可以在设置中执行“重置本地缓存”，删除本地设置、协议状态和匿名安装 ID；下次启动会生成新的匿名 ID。
+用户名和更换随机 ID 的申请同样保存在服务端，只有管理员可以查看和审批。
+
+你可以在设置中执行“重置本地缓存”，删除本地设置和协议状态。随机 ID 与当前设备绑定，重置后重新启动会由服务端恢复同一随机 ID；只有管理员审批通过更换申请后才会生成新的随机 ID。
 
 10. 协议变更与版本更新
 
@@ -717,6 +722,123 @@ bool submitFeedback(const std::wstring& id, const std::string& message) {
     WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session);
     return ok;
+}
+
+struct IdentityResult {
+    bool ok = false;
+    std::string id;
+    std::string username;
+    std::string requestStatus;
+    std::string error;
+};
+
+std::string jsonStringValue(const std::string& text, const std::string& key) {
+    const std::string marker = "\"" + key + "\":\"";
+    const auto start = text.find(marker);
+    if (start == std::string::npos) return {};
+    std::size_t pos = start + marker.size();
+    std::string result;
+    while (pos < text.size()) {
+        char ch = text[pos++];
+        if (ch == '\\' && pos < text.size()) {
+            char next = text[pos++];
+            if (next == 'n') result.push_back('\n');
+            else if (next == 'r') result.push_back('\r');
+            else if (next == 't') result.push_back('\t');
+            else result.push_back(next);
+        } else if (ch == '"') {
+            break;
+        } else {
+            result.push_back(ch);
+        }
+    }
+    return result;
+}
+
+std::string postIdentityJson(const wchar_t* path, const std::string& body) {
+    HINTERNET session = WinHttpOpen(
+        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return {};
+    WinHttpSetTimeouts(session, 4000, 4000, 4000, 8000);
+    HINTERNET connection = WinHttpConnect(session, kAnnouncementHost,
+                                          INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!connection) {
+        WinHttpCloseHandle(session);
+        return {};
+    }
+    HINTERNET request = WinHttpOpenRequest(
+        connection, L"POST", path, nullptr, WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    std::string response;
+    if (request) {
+        const std::wstring headers = L"Content-Type: application/json\r\n";
+        if (WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(-1L),
+                               const_cast<char*>(body.data()),
+                               static_cast<DWORD>(body.size()),
+                               static_cast<DWORD>(body.size()), 0) &&
+            WinHttpReceiveResponse(request, nullptr)) {
+            char buffer[4096];
+            DWORD read = 0;
+            while (WinHttpReadData(request, buffer, sizeof(buffer), &read) && read > 0) {
+                response.append(buffer, read);
+                if (response.size() > 32 * 1024) break;
+            }
+        }
+        WinHttpCloseHandle(request);
+    }
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return response;
+}
+
+IdentityResult syncIdentity(const std::wstring& id, const std::wstring& username) {
+    IdentityResult result;
+    const std::string device = wideToUtf8(crucible::telemetry::deviceFingerprint());
+    std::string ident;
+    for (wchar_t ch : id) if (ch < 128) ident.push_back(static_cast<char>(ch));
+    std::string body = "{\"device\":\"" + feedbackEscape(device) +
+                       "\",\"id\":\"" + feedbackEscape(ident) + "\"";
+    if (!username.empty()) {
+        body += ",\"username\":\"" + feedbackEscape(wideToUtf8(username)) + "\"";
+    }
+    body += "}";
+    const std::string response = postIdentityJson(L"/api/identity", body);
+    if (response.empty()) {
+        result.error = "network";
+        return result;
+    }
+    result.ok = response.find("\"ok\":true") != std::string::npos ||
+                response.find("\"ok\": true") != std::string::npos;
+    if (!result.ok) {
+        result.error = jsonStringValue(response, "error");
+        return result;
+    }
+    result.id = jsonStringValue(response, "id");
+    result.username = jsonStringValue(response, "username");
+    return result;
+}
+
+IdentityResult requestIdentityChange(const std::wstring& id) {
+    IdentityResult result;
+    const std::string device = wideToUtf8(crucible::telemetry::deviceFingerprint());
+    std::string ident;
+    for (wchar_t ch : id) if (ch < 128) ident.push_back(static_cast<char>(ch));
+    const std::string body = "{\"device\":\"" + feedbackEscape(device) +
+                             "\",\"id\":\"" + feedbackEscape(ident) + "\"}";
+    const std::string response = postIdentityJson(L"/api/identity/request", body);
+    if (response.empty()) {
+        result.error = "network";
+        return result;
+    }
+    result.ok = response.find("\"ok\":true") != std::string::npos ||
+                response.find("\"ok\": true") != std::string::npos;
+    if (!result.ok) {
+        result.error = jsonStringValue(response, "error");
+        return result;
+    }
+    result.requestStatus = jsonStringValue(response, "status");
+    return result;
 }
 
 struct UpdateInfo {
@@ -1209,6 +1331,9 @@ struct AppState {
     bool updateTestCheck = false;
     bool settingsWritable = true;
     std::wstring telemetryId;
+    std::wstring username;
+    std::wstring deviceHash;
+    std::thread identityWorker;
     std::atomic<bool> updateCheckStarted{false};
     SettingsState* settingsState = nullptr;
     HWND colorOverlay = nullptr;
@@ -1589,6 +1714,18 @@ struct AppState {
             const std::string text = fetchAnnouncementText();
             announcement = parseAnnouncement(text);
             PostMessageW(window, kAnnouncementMessage, 0, 0);
+        });
+    }
+
+    void syncIdentityFromServer() {
+        if (identityWorker.joinable()) return;
+        identityWorker = std::thread([this]() {
+            const IdentityResult result = syncIdentity(telemetryId, username);
+            auto* payload = new IdentityResult(result);
+            if (!PostMessageW(window, kIdentityMessage, 0,
+                              reinterpret_cast<LPARAM>(payload))) {
+                delete payload;
+            }
         });
     }
 
@@ -2602,6 +2739,22 @@ struct AppState {
         case kAnnouncementMessage:
             finishAnnouncement();
             return 0;
+        case kIdentityMessage: {
+            std::unique_ptr<IdentityResult> payload(
+                reinterpret_cast<IdentityResult*>(lParam));
+            if (payload && payload->ok) {
+                username = utf8ToWide(payload->username);
+                if (!payload->id.empty()) {
+                    const std::wstring official = utf8ToWide(payload->id);
+                    if (official != telemetryId) {
+                        telemetryId = official;
+                        crucible::telemetry::setAnonymousId(official);
+                    }
+                }
+            }
+            if (identityWorker.joinable()) identityWorker.join();
+            return 0;
+        }
         case kUpdateAvailableMessage: {
             std::unique_ptr<UpdateInfo> payload(
                 reinterpret_cast<UpdateInfo*>(lParam));
@@ -2648,6 +2801,7 @@ struct AppState {
             return 0;
         case WM_DESTROY:
             if (announcementWorker.joinable()) announcementWorker.detach();
+            if (identityWorker.joinable()) identityWorker.join();
             KillTimer(window, 1);
             KillTimer(window, 2);
             saveSettings();
@@ -3722,6 +3876,16 @@ struct SettingsState {
     HWND feedbackSubmit = nullptr;
     HWND feedbackStatus = nullptr;
     std::thread feedbackWorker;
+    HWND identityHeader = nullptr;
+    HWND identityIdLabel = nullptr;
+    HWND identityId = nullptr;
+    HWND usernameLabel = nullptr;
+    HWND usernameEdit = nullptr;
+    HWND usernameSave = nullptr;
+    HWND requestId = nullptr;
+    HWND identityStatus = nullptr;
+    std::thread identityWorker;
+    bool identityOpen = false;
     HWND themePreset = nullptr;
     HWND wheel = nullptr;
     HWND colorMode = nullptr;
@@ -3769,6 +3933,7 @@ int settingsExpandedHeight(const SettingsState* state) {
     if (state->fontOpen) height += 230;
     if (state->colorOpen) height += 360;
     if (state->feedbackOpen) height += 230;
+    if (state->identityOpen) height += 220;
     return height;
 }
 
@@ -3818,6 +3983,20 @@ void layoutSettings(SettingsState* state, int width, int height) {
         MoveWindow(state->feedbackStatus, margin + 144, y + 138,
                    width - 2 * margin - 144, 24, TRUE);
         y += 190;
+    }
+    MoveWindow(state->identityHeader, margin, y, headerWidth, 34, TRUE);
+    y += row;
+    if (state->identityOpen) {
+        MoveWindow(state->identityIdLabel, margin, y, width - 2 * margin, 18, TRUE);
+        MoveWindow(state->identityId, margin, y + 20, width - 2 * margin, 26, TRUE);
+        MoveWindow(state->usernameLabel, margin, y + 54, width - 2 * margin, 18, TRUE);
+        MoveWindow(state->usernameEdit, margin, y + 74,
+                   width - 2 * margin - 130, 28, TRUE);
+        MoveWindow(state->usernameSave, width - margin - 120, y + 74, 120, 28, TRUE);
+        MoveWindow(state->requestId, margin, y + 116, 170, 30, TRUE);
+        MoveWindow(state->identityStatus, margin + 182, y + 120,
+                   width - 2 * margin - 182, 24, TRUE);
+        y += 160;
     }
     const int footer = height - 54;
     MoveWindow(state->reset, margin, footer, 150, 34, TRUE);
@@ -4173,6 +4352,55 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         ShowWindow(state->feedbackEdit, SW_HIDE);
         ShowWindow(state->feedbackSubmit, SW_HIDE);
         ShowWindow(state->feedbackStatus, SW_HIDE);
+        state->identityHeader = CreateWindowExW(
+            0, L"BUTTON", L"▶  身份与用户名",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            22, 260, 260, 34, window, reinterpret_cast<HMENU>(4030),
+            state->app->instance, nullptr);
+        state->identityIdLabel = CreateWindowExW(
+            0, L"STATIC", L"随机 ID（只读，与当前设备绑定）",
+            WS_CHILD | SS_LEFT, 22, 300, 600, 18, window, nullptr,
+            state->app->instance, nullptr);
+        state->identityId = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", state->app->telemetryId.c_str(),
+            WS_CHILD | ES_READONLY, 22, 300, 600, 26, window, nullptr,
+            state->app->instance, nullptr);
+        state->usernameLabel = CreateWindowExW(
+            0, L"STATIC", L"用户名（2-24 位，全局唯一，可留空）",
+            WS_CHILD | SS_LEFT, 22, 338, 600, 18, window, nullptr,
+            state->app->instance, nullptr);
+        state->usernameEdit = CreateWindowExW(
+            WS_EX_CLIENTEDGE, L"EDIT", state->app->username.c_str(),
+            WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 22, 338, 470, 28, window,
+            nullptr, state->app->instance, nullptr);
+        state->usernameSave = CreateWindowExW(
+            0, L"BUTTON", L"保存用户名", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+            602, 338, 120, 28, window, reinterpret_cast<HMENU>(4031),
+            state->app->instance, nullptr);
+        state->requestId = CreateWindowExW(
+            0, L"BUTTON", L"申请更换随机 ID", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+            22, 378, 170, 30, window, reinterpret_cast<HMENU>(4032),
+            state->app->instance, nullptr);
+        state->identityStatus = CreateWindowExW(
+            0, L"STATIC", L"随机 ID 与设备绑定；每天只能申请一次。",
+            WS_CHILD | SS_LEFT, 204, 382, 520, 24, window, nullptr,
+            state->app->instance, nullptr);
+        SendMessageW(state->identityId, EM_SETLIMITTEXT, 64, 0);
+        SendMessageW(state->usernameEdit, EM_SETLIMITTEXT, 24, 0);
+        for (HWND control : {state->identityHeader, state->identityIdLabel,
+                             state->identityId, state->usernameLabel,
+                             state->usernameEdit, state->usernameSave,
+                             state->requestId, state->identityStatus}) {
+            SendMessageW(control, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
+        }
+        ShowWindow(state->identityIdLabel, SW_HIDE);
+        ShowWindow(state->identityId, SW_HIDE);
+        ShowWindow(state->usernameLabel, SW_HIDE);
+        ShowWindow(state->usernameEdit, SW_HIDE);
+        ShowWindow(state->usernameSave, SW_HIDE);
+        ShowWindow(state->requestId, SW_HIDE);
+        ShowWindow(state->identityStatus, SW_HIDE);
         state->reset = CreateWindowExW(0, L"BUTTON", L"重置本地缓存",
                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                                        22, 300, 150, 34, window,
@@ -4401,6 +4629,50 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
             });
             return 0;
         }
+        if (LOWORD(wParam) == 4030) {
+            state->identityOpen = !state->identityOpen;
+            SetWindowTextW(state->identityHeader,
+                           state->identityOpen ? L"▼  身份与用户名" : L"▶  身份与用户名");
+            for (HWND control : {state->identityIdLabel, state->identityId,
+                                 state->usernameLabel, state->usernameEdit,
+                                 state->usernameSave, state->requestId,
+                                 state->identityStatus}) {
+                ShowWindow(control, state->identityOpen ? SW_SHOW : SW_HIDE);
+            }
+            RECT work{};
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+            const int desired = std::min(settingsExpandedHeight(state),
+                                         static_cast<int>(work.bottom - work.top) - 40);
+            SetWindowPos(window, nullptr, 0, 0, 850, desired,
+                         SWP_NOMOVE | SWP_NOZORDER);
+            return 0;
+        }
+        if (LOWORD(wParam) == 4031 && !state->identityWorker.joinable()) {
+            const int length = GetWindowTextLengthW(state->usernameEdit);
+            std::wstring name(static_cast<std::size_t>(std::max(0, length)) + 1, L'\0');
+            GetWindowTextW(state->usernameEdit, name.data(), length + 1);
+            name.resize(static_cast<std::size_t>(std::max(0, length)));
+            EnableWindow(state->usernameSave, FALSE);
+            SetWindowTextW(state->identityStatus, L"正在保存用户名…");
+            state->identityWorker = std::thread([state, name]() {
+                const IdentityResult result = syncIdentity(state->app->telemetryId, name);
+                auto* payload = new IdentityResult(result);
+                PostMessageW(state->window, WM_APP + 51, 1,
+                             reinterpret_cast<LPARAM>(payload));
+            });
+            return 0;
+        }
+        if (LOWORD(wParam) == 4032 && !state->identityWorker.joinable()) {
+            EnableWindow(state->requestId, FALSE);
+            SetWindowTextW(state->identityStatus, L"正在提交更换申请…");
+            state->identityWorker = std::thread([state]() {
+                const IdentityResult result = requestIdentityChange(state->app->telemetryId);
+                auto* payload = new IdentityResult(result);
+                PostMessageW(state->window, WM_APP + 51, 2,
+                             reinterpret_cast<LPARAM>(payload));
+            });
+            return 0;
+        }
         if (LOWORD(wParam) == 4020 && HIWORD(wParam) == CBN_SELCHANGE) {
             const int preset = static_cast<int>(
                 SendMessageW(state->themePreset, CB_GETCURSEL, 0, 0));
@@ -4493,6 +4765,33 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         stopColorPickMode(state->app);
         DestroyWindow(window);
         return 0;
+    case WM_APP + 51: {
+        std::unique_ptr<IdentityResult> payload(
+            reinterpret_cast<IdentityResult*>(lParam));
+        if (state->identityWorker.joinable()) state->identityWorker.join();
+        EnableWindow(state->usernameSave, TRUE);
+        EnableWindow(state->requestId, TRUE);
+        if (payload && payload->ok) {
+            if (!payload->id.empty()) {
+                const std::wstring official = utf8ToWide(payload->id);
+                state->app->telemetryId = official;
+                crucible::telemetry::setAnonymousId(official);
+                SetWindowTextW(state->identityId, official.c_str());
+            }
+            if (wParam == 1) {
+                state->app->username = utf8ToWide(payload->username);
+                SetWindowTextW(state->usernameEdit, state->app->username.c_str());
+                SetWindowTextW(state->identityStatus, L"用户名已保存。");
+            } else {
+                SetWindowTextW(state->identityStatus, L"更换申请已提交，等待管理员审批。");
+            }
+        } else {
+            const std::wstring error = payload ? utf8ToWide(payload->error) : L"网络错误";
+            SetWindowTextW(state->identityStatus,
+                           error.empty() ? L"操作失败，请稍后重试。" : error.c_str());
+        }
+        return 0;
+    }
     case WM_APP + 40:
         if (state->feedbackWorker.joinable()) state->feedbackWorker.join();
         EnableWindow(state->feedbackSubmit, TRUE);
@@ -4506,6 +4805,7 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
     case WM_NCDESTROY:
         KillTimer(window, 11);
         if (state->feedbackWorker.joinable()) state->feedbackWorker.join();
+        if (state->identityWorker.joinable()) state->identityWorker.join();
         stopColorPickMode(state->app);
         state->app->settingsState = nullptr;
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
@@ -4976,6 +5276,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--update-test");
     state.telemetryId = crucible::telemetry::anonymousId();
     crucible::telemetry::sendAsync(state.telemetryId, "launch", "gui");
+    state.syncIdentityFromServer();
     state.checkForUpdates();
 
     if (!state.settingsWritable &&

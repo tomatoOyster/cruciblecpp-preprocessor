@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <winhttp.h>
+#include "Sha256.h"
 
 #include <cstdint>
 #include <iterator>
@@ -75,6 +76,41 @@ inline std::wstring utf8ToWide(const std::string& value) {
     MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
                         result.data(), length);
     return result;
+}
+
+inline std::wstring deviceFingerprint() {
+    HKEY key = nullptr;
+    char guid[256]{};
+    DWORD size = sizeof(guid);
+    DWORD type = 0;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+                      "SOFTWARE\\Microsoft\\Cryptography", 0,
+                      KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
+        RegQueryValueExA(key, "MachineGuid", nullptr, &type,
+                         reinterpret_cast<BYTE*>(guid), &size);
+        RegCloseKey(key);
+    }
+    std::string source = guid;
+    if (source.empty()) {
+        char computer[256]{};
+        DWORD length = sizeof(computer);
+        GetComputerNameA(computer, &length);
+        source = computer;
+    }
+    source += "|CrucibleCpp-Device";
+    return utf8ToWide(crucible::sha256Hex(source));
+}
+
+inline void setAnonymousId(const std::wstring& value) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\CrucibleCpp\\Telemetry",
+                        0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) ==
+        ERROR_SUCCESS) {
+        RegSetValueExW(key, L"Id", 0, REG_SZ,
+                       reinterpret_cast<const BYTE*>(value.c_str()),
+                       static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(key);
+    }
 }
 
 inline bool post(const std::wstring& id, const char* event, const char* product) {

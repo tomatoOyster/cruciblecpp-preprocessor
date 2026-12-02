@@ -7,6 +7,7 @@ import binascii
 import csv
 import hashlib
 import io
+import identity as identity_store
 import hmac
 import html
 import http.cookies
@@ -93,6 +94,7 @@ def init_db():
     connection.execute('CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status)')
     connection.execute('CREATE INDEX IF NOT EXISTS idx_users_seen ON users(last_seen)')
     connection.execute('CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts)')
+    identity_store.init(connection)
     connection.commit()
     connection.close()
 
@@ -656,6 +658,7 @@ td.muted { color:var(--muted); white-space:nowrap; }
       <button data-view="overview" class="active"><span class="ico">◈</span>概览</button>
       <button data-view="users"><span class="ico">◎</span>用户</button>
       <button data-view="feedback"><span class="ico">✦</span>意见反馈<span id="fbBadge" class="pill gold" style="margin-left:auto;display:none"></span></button>
+      <button data-view="requests"><span class="ico">⇄</span>身份申请<span id="reqBadge" class="pill gold" style="margin-left:auto;display:none"></span></button>
       <button data-view="announcement"><span class="ico">◉</span>公告</button>
       <button data-view="policy"><span class="ico">⇧</span>版本控制</button>
     </div>
@@ -731,6 +734,18 @@ td.muted { color:var(--muted); white-space:nowrap; }
           </div>
           <div id="usersTable"></div>
           <div class="pager"><span id="userPageInfo">—</span><div class="btns"><button class="btn" id="userPrev">上一页</button><button class="btn" id="userNext">下一页</button></div></div>
+        </div>
+      </section>
+      <section class="view" id="view-requests" hidden>
+        <div class="panel">
+          <div class="filters">
+            <button data-req-status="pending" class="active">待审批</button>
+            <button data-req-status="approved">已同意</button>
+            <button data-req-status="rejected">已拒绝</button>
+            <button data-req-status="">全部</button>
+            <button class="btn" id="reqRefresh" style="margin-left:auto">刷新</button>
+          </div>
+          <div id="requestsTable"></div>
         </div>
       </section>
       <section class="view" id="view-feedback" hidden>
@@ -823,12 +838,13 @@ function setView(view) {
   state.view = view;
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + view; });
-  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback'], announcement:['公告管理','Publish the client announcement'], policy:['版本控制','Force client versions and updates']};
+  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback'], requests:['身份申请','Approve random-ID changes'], announcement:['公告管理','Publish the client announcement'], policy:['版本控制','Force client versions and updates']};
   $('#pageTitle').textContent = titles[view][0];
   $('#pageSub').textContent = titles[view][1];
   if (view === 'overview') loadOverview();
   if (view === 'users') loadUsers();
   if (view === 'feedback') loadFeedback();
+  if (view === 'requests') loadRequests();
   if (view === 'announcement') loadAnnouncement();
   if (view === 'policy') loadPolicy();
   $('#sidebar').classList.remove('open');
@@ -879,6 +895,9 @@ async function loadOverview() {
     const badge = $('#fbBadge');
     badge.textContent = d.feedback_new || '';
     badge.style.display = d.feedback_new ? 'inline-flex' : 'none';
+    const reqBadge = $('#reqBadge');
+    reqBadge.textContent = d.pending_requests || '';
+    reqBadge.style.display = d.pending_requests ? 'inline-flex' : 'none';
     const maxVersion = Math.max(1, ...(d.versions || []).map((v) => v.count));
     $('#versionList').innerHTML = d.versions.length ? d.versions.map((v) =>
       '<div class="version-row"><span class="vname">' + esc(v.version) + '</span><span class="bar"><i style="width:' + Math.max(3, v.count * 100 / maxVersion) + '%"></i></span><span class="count">' + v.count + '</span></div>'
@@ -910,8 +929,8 @@ async function loadUsers() {
     const d = await api('/admin/api/users?' + q.toString());
     state.userPage = d.page;
     $('#userTotal').textContent = '共 ' + d.total + ' 位用户';
-    $('#usersTable').innerHTML = d.rows.length ? '<table><thead><tr><th>匿名 ID</th><th>最后活跃</th><th>启动</th><th>预处理</th><th>版本</th><th>平台</th><th>状态</th></tr></thead><tbody>' +
-      d.rows.map((u) => '<tr data-user="' + esc(u.id) + '" style="cursor:pointer"><td class="mono" title="' + esc(u.id) + '">' + esc(u.id.slice(0, 12)) + '</td><td class="muted">' + fmt(u.last_seen) + '</td><td class="num">' + u.launches + '</td><td class="num">' + u.preprocesses + '</td><td>' + esc(u.last_version || '—') + '</td><td class="muted">' + esc(u.platform || '—') + '</td><td><span class="pill ' + (u.last_seen >= d.online_cutoff ? 'on' : '') + '">' + (u.last_seen >= d.online_cutoff ? '在线' : '离线') + '</span></td></tr>').join('') + '</tbody></table>' :
+    $('#usersTable').innerHTML = d.rows.length ? '<table><thead><tr><th>用户名</th><th>匿名 ID</th><th>最后活跃</th><th>启动</th><th>预处理</th><th>版本</th><th>平台</th><th>状态</th></tr></thead><tbody>' +
+      d.rows.map((u) => '<tr data-user="' + esc(u.id) + '" style="cursor:pointer"><td>' + esc(u.username || '—') + '</td><td class="mono" title="' + esc(u.id) + '">' + esc(u.id.slice(0, 12)) + '</td><td class="muted">' + fmt(u.last_seen) + '</td><td class="num">' + u.launches + '</td><td class="num">' + u.preprocesses + '</td><td>' + esc(u.last_version || '—') + '</td><td class="muted">' + esc(u.platform || '—') + '</td><td><span class="pill ' + (u.last_seen >= d.online_cutoff ? 'on' : '') + '">' + (u.last_seen >= d.online_cutoff ? '在线' : '离线') + '</span></td></tr>').join('') + '</tbody></table>' :
       '<div class="empty">没有匹配用户</div>';
     document.querySelectorAll('#usersTable [data-user]').forEach((row) => row.addEventListener('click', () => openUser(row.dataset.user)));
     const pages = Math.max(1, Math.ceil(d.total / d.limit));
@@ -971,6 +990,7 @@ async function openUser(id) {
       '<div class="detail-cell"><div class="k">预处理次数</div><div class="v">' + u.preprocesses + '</div></div>' +
       '<div class="detail-cell"><div class="k">首次出现</div><div class="v" style="font-size:11px">' + fmt(u.first_seen) + '</div></div>' +
       '<div class="detail-cell"><div class="k">最后活跃</div><div class="v" style="font-size:11px">' + fmt(u.last_seen) + '</div></div>' +
+      '<div class="detail-cell"><div class="k">用户名</div><div class="v" style="font-size:12px">' + esc(u.username || '—') + '</div></div>' +
       '<div class="detail-cell"><div class="k">版本</div><div class="v" style="font-size:12px">' + esc(u.last_version || '—') + '</div></div>' +
       '<div class="detail-cell"><div class="k">匿名 ID</div><div class="v" style="font-size:10px">' + esc(u.id) + '</div></div>' +
       '</div>' +
@@ -1018,6 +1038,34 @@ $('#annSave').addEventListener('click', async () => {
 $('#chartDays').addEventListener('change', async () => {
   try { drawChart(await api('/admin/api/activity?days=' + $('#chartDays').value)); } catch (e) { toast('加载趋势失败'); }
 });
+let requestStatus = 'pending';
+async function loadRequests() {
+  try {
+    const d = await api('/admin/api/id-requests?status=' + encodeURIComponent(requestStatus));
+    const rows = d.rows || [];
+    const pending = rows.filter((r) => r.status === 'pending').length;
+    const badge = $('#reqBadge');
+    badge.textContent = pending || '';
+    badge.style.display = pending ? 'inline-flex' : 'none';
+    $('#requestsTable').innerHTML = rows.length ? '<table><thead><tr><th>时间</th><th>用户名</th><th>当前随机 ID</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+      rows.map((r) => '<tr><td class="muted">' + fmt(r.requested_at) + '</td><td>' + esc(r.username || '—') + '</td><td class="mono">' + esc(r.user_id.slice(0, 12)) + '</td><td><span class="pill ' + (r.status === 'pending' ? 'gold' : r.status === 'approved' ? 'on' : '') + '">' + esc(r.status) + '</span></td><td>' +
+      (r.status === 'pending' ? '<button class="btn" data-approve="' + r.id + '">同意换号</button> <button class="btn danger" data-reject="' + r.id + '">拒绝</button>' : (r.reviewed_at ? fmt(r.reviewed_at) : '—')) + '</td></tr>').join('') + '</tbody></table>' :
+      '<div class="empty">没有申请记录</div>';
+    document.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', () => reviewRequest(Number(b.dataset.approve), true)));
+    document.querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', () => reviewRequest(Number(b.dataset.reject), false)));
+    document.querySelectorAll('[data-req-status]').forEach((b) => b.classList.toggle('active', b.dataset.reqStatus === requestStatus));
+  } catch (e) { toast('加载申请失败'); }
+}
+async function reviewRequest(id, approve) {
+  if (!confirm(approve ? '同意后会立即生成新的随机 ID，确定？' : '确定拒绝该申请？')) return;
+  try {
+    await api('/admin/api/id-requests/review', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:id, approve:approve})});
+    toast(approve ? '已同意并生成新 ID' : '已拒绝');
+    loadRequests();
+  } catch (e) { toast('操作失败'); }
+}
+document.querySelectorAll('[data-req-status]').forEach((b) => b.addEventListener('click', () => { requestStatus = b.dataset.reqStatus; loadRequests(); }));
+$('#reqRefresh').addEventListener('click', loadRequests);
 async function loadPolicy() {
   try {
     const d = await api('/admin/api/policy');
@@ -1118,6 +1166,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.handle_telemetry()
         if parsed.path == '/api/feedback':
             return self.handle_feedback()
+        if parsed.path == '/api/identity':
+            return self.handle_identity(False)
+        if parsed.path == '/api/identity/request':
+            return self.handle_identity(True)
         return send(self, 404, 'not found', 'text/plain; charset=utf-8')
 
     def handle_admin_api(self, parsed):
@@ -1143,6 +1195,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return json_response(self, 200, {'ok': True, 'announcement': read_announcement()})
         if path == '/admin/api/policy':
             return json_response(self, 200, {'ok': True, 'policy': read_policy()})
+        if path == '/admin/api/id-requests':
+            status = (query.get('status') or [''])[0]
+            connection = db_connect()
+            rows = identity_store.list_requests(connection, status)
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'rows': rows})
         return json_response(self, 404, {'ok': False, 'error': 'not found'})
 
     def api_overview(self):
@@ -1161,6 +1219,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         feedback_new = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='new'").fetchone()[0]
         feedback_read = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='read'").fetchone()[0]
         feedback_archived = connection.execute("SELECT COUNT(*) FROM feedback WHERE status='archived'").fetchone()[0]
+        pending_requests = connection.execute("SELECT COUNT(*) FROM id_requests WHERE status='pending'").fetchone()[0]
         gui_users = connection.execute("SELECT COUNT(*) FROM users WHERE platform LIKE 'gui/%'").fetchone()[0]
         cli_users = connection.execute("SELECT COUNT(*) FROM users WHERE platform LIKE 'cli/%'").fetchone()[0]
         today_start = stamp // 86400 * 86400
@@ -1180,6 +1239,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'events_24h': events_24, 'events_7d': events_7,
             'feedback_total': feedback_total, 'feedback_new': feedback_new,
             'feedback_read': feedback_read, 'feedback_archived': feedback_archived,
+            'pending_requests': pending_requests,
             'gui_users': gui_users, 'cli_users': cli_users,
             'today_launches': today_launches, 'today_preprocess': today_preprocess,
             'db_size': os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0,
@@ -1237,10 +1297,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'SELECT id, first_seen, last_seen, launches, preprocesses, last_version, platform FROM users '
             + where + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?',
             params + [limit, (page - 1) * limit]).fetchall()
+        names = identity_store.username_map(
+            connection, [row['id'] for row in rows])
         connection.close()
         cutoff = now() - ONLINE_SECONDS
+        result_rows = []
+        for row in rows:
+            item = dict(row)
+            item['username'] = names.get(row['id'], '')
+            result_rows.append(item)
         return json_response(self, 200, {'ok': True, 'total': total, 'page': page,
-                                        'limit': limit, 'rows': [dict(row) for row in rows],
+                                        'limit': limit, 'rows': result_rows,
                                         'online_cutoff': cutoff})
 
     def api_feedback(self, query):
@@ -1279,8 +1346,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         feedback = connection.execute(
             'SELECT id, message, created_at, version, platform, status FROM feedback WHERE user_id=? ORDER BY created_at DESC LIMIT 30',
             (ident,)).fetchall()
+        identity = connection.execute(
+            'SELECT username FROM identities WHERE user_id=?', (ident,)).fetchone()
         connection.close()
-        return json_response(self, 200, {'ok': True, 'user': dict(user),
+        user_data = dict(user)
+        user_data['username'] = identity['username'] if identity else ''
+        return json_response(self, 200, {'ok': True, 'user': user_data,
                                         'events': [dict(row) for row in events],
                                         'feedback': [dict(row) for row in feedback]})
 
@@ -1291,11 +1362,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         output = io.StringIO()
         writer = csv.writer(output)
         if path.endswith('users.csv'):
-            writer.writerow(['anonymous_id', 'first_seen', 'last_seen', 'launches',
+            writer.writerow(['anonymous_id', 'username', 'first_seen', 'last_seen', 'launches',
                              'preprocesses', 'last_version', 'platform'])
             for row in connection.execute(
-                    'SELECT id, first_seen, last_seen, launches, preprocesses, last_version, platform FROM users ORDER BY last_seen DESC'):
-                writer.writerow([row['id'], time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(row['first_seen'])),
+                    'SELECT u.id, u.first_seen, u.last_seen, u.launches, u.preprocesses, u.last_version, u.platform, i.username FROM users u LEFT JOIN identities i ON i.user_id=u.id ORDER BY u.last_seen DESC'):
+                writer.writerow([row['id'], row['username'] or '', time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(row['first_seen'])),
                                  time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(row['last_seen'])),
                                  row['launches'], row['preprocesses'], row['last_version'] or '', row['platform'] or ''])
             filename = 'cruciblecpp-users.csv'
@@ -1324,6 +1395,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode('utf-8', 'replace'))
         except Exception:
             return json_response(self, 400, {'ok': False, 'error': 'invalid json'})
+        if parsed.path == '/admin/api/id-requests/review':
+            try:
+                request_id = int(payload.get('id', 0))
+            except Exception:
+                return json_response(self, 400, {'ok': False, 'error': 'invalid id'})
+            connection = db_connect()
+            try:
+                result = identity_store.review(
+                    connection, request_id,
+                    bool(payload.get('approve', False)),
+                    str(payload.get('note', '')))
+            except ValueError as error:
+                connection.close()
+                return json_response(self, 400, {'ok': False, 'error': str(error)})
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'result': result})
         if parsed.path == '/admin/api/announcement':
             data = {
                 'enabled': '1' if str(payload.get('enabled', '1')) in ('1', 'true', 'yes', 'on') else '0',
@@ -1432,6 +1519,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             connection.commit()
             connection.close()
         return send(self, 204, b'', 'text/plain; charset=utf-8')
+
+    def handle_identity(self, request_change):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            return json_response(self, 400, {'ok': False, 'error': 'invalid body'})
+        try:
+            payload = json.loads(self.rfile.read(length).decode('utf-8', 'replace'))
+        except Exception:
+            return json_response(self, 400, {'ok': False, 'error': 'invalid json'})
+        device = str(payload.get('device', '')).strip()[:64]
+        try:
+            connection = db_connect()
+            if request_change:
+                result = identity_store.request_change(connection, device)
+            else:
+                result = identity_store.sync(
+                    connection, device, str(payload.get('id', '')).strip()[:64],
+                    payload.get('username') if 'username' in payload else None)
+            connection.close()
+            return json_response(self, 200, {'ok': True, 'identity': result})
+        except ValueError as error:
+            return json_response(self, 400, {'ok': False, 'error': str(error)})
+        except Exception:
+            return json_response(self, 500, {'ok': False, 'error': 'identity service unavailable'})
 
     def handle_feedback(self):
         try:
