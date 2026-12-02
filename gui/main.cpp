@@ -427,6 +427,22 @@ std::wstring editMultiline(std::wstring text) {
     return result;
 }
 
+std::wstring normalizeNewlines(std::wstring text) {
+    std::wstring result;
+    result.reserve(text.size() + text.size() / 8);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == L'\r') {
+            if (i + 1 < text.size() && text[i + 1] == L'\n') ++i;
+            result += L"\r\n";
+        } else if (text[i] == L'\n') {
+            result += L"\r\n";
+        } else {
+            result.push_back(text[i]);
+        }
+    }
+    return result;
+}
+
 std::string readFile(const std::filesystem::path& path, bool& truncated) {
     truncated = false;
     std::ifstream in(path, std::ios::binary);
@@ -1465,12 +1481,15 @@ struct AppState {
                   DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(dc, announcementBodyFont);
         SetTextColor(dc, kMuted);
-        RECT body{58, 34, client.right - 26, 74};
-        DrawTextW(dc, utf8ToWide(announcement.body).c_str(), -1, &body,
-                  DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+        const int footerTop = client.bottom - 38;
+        RECT body{58, 34, client.right - 26, footerTop - 4};
+        const std::wstring bodyText =
+            normalizeNewlines(utf8ToWide(announcement.body));
+        DrawTextW(dc, bodyText.c_str(), -1, &body,
+                  DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
         if (!announcementLink.empty()) {
             SetTextColor(dc, kAccentTextOnPanel);
-            RECT link{58, 76, client.right - 40, 100};
+            RECT link{58, footerTop, client.right - 40, footerTop + 24};
             DrawTextW(dc, announcementLinkText.c_str(), -1, &link,
                       DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
@@ -1497,7 +1516,8 @@ struct AppState {
         DeleteObject(crossPen);
         SelectObject(dc, announcementBodyFont);
         SetTextColor(dc, kAccentTextOnPanel);
-        RECT expand{client.right - 218, 74, client.right - 50, 102};
+        RECT expand{client.right - 218, footerTop, client.right - 50,
+                    footerTop + 24};
         DrawTextW(dc, L"展开全屏", -1, &expand,
                   DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
     }
@@ -1514,12 +1534,22 @@ struct AppState {
         InvalidateRect(window, nullptr, TRUE);
     }
 
+    int announcementBannerHeight() const {
+        int lines = 1;
+        for (char ch : announcement.body) {
+            if (ch == '\n') ++lines;
+        }
+        const int lineHeight = std::max(16, announcementFontSize + 5);
+        const int linkSpace = announcementLink.empty() ? 12 : 32;
+        return std::max(112, 58 + lines * lineHeight + linkSpace);
+    }
+
     void showAnnouncement() {
         if (announcement.title.empty() || announcement.body.empty()) return;
         announcementLink = utf8ToWide(announcement.link);
         announcementLinkText = utf8ToWide(announcement.linkText);
         announcementVisible = true;
-        announcementHeight = 112;
+        announcementHeight = announcementBannerHeight();
         ShowWindow(announcementBanner, SW_SHOW);
         layoutForWindow();
         InvalidateRect(announcementBanner, nullptr, TRUE);
@@ -1533,7 +1563,7 @@ struct AppState {
             return;
         }
         if (x >= client.right - 220 && x <= client.right - 46 &&
-            y >= 70 && y <= 104) {
+            y >= client.bottom - 42 && y <= client.bottom - 4) {
             openAnnouncementFullscreen();
             return;
         }
@@ -3579,10 +3609,13 @@ LRESULT CALLBACK AnnouncementFullscreenProc(HWND window, UINT message, WPARAM wP
                 utf8ToWide(state->app->announcement.link);
             state->app->announcementLinkText =
                 utf8ToWide(state->app->announcement.linkText);
+            state->app->announcementHeight =
+                state->app->announcementBannerHeight();
+            state->app->layoutForWindow();
             SetWindowTextW(state->title,
                            utf8ToWide(state->app->announcement.title).c_str());
             SetWindowTextW(state->body,
-                           utf8ToWide(state->app->announcement.body).c_str());
+                           editMultiline(utf8ToWide(state->app->announcement.body)).c_str());
             SetWindowTextW(state->link,
                            state->app->announcementLinkText.c_str());
             if (state->app->announcement.link.empty()) {
