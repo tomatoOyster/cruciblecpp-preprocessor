@@ -710,6 +710,8 @@ struct UpdateInfo {
     std::wstring cliUrl;
     std::wstring cliSha256;
     std::wstring notes;
+    std::wstring minVersion;
+    bool forced = false;
 };
 
 std::string httpGetText(const std::wstring& host, const std::wstring& path) {
@@ -793,6 +795,58 @@ UpdateInfo parseUpdateManifest(const std::string& text) {
         else if (key == "notes") info.notes = utf8ToWide(value);
     }
     return info;
+}
+
+UpdateInfo parseForcePolicy(const std::string& text) {
+    UpdateInfo info;
+    std::string line;
+    std::istringstream stream(text);
+    std::wstring enabled;
+    std::wstring force;
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        std::string key = line.substr(0, equals);
+        std::string value = line.substr(equals + 1);
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+        if (key == "enabled") enabled = trimWide(utf8ToWide(value));
+        else if (key == "force") force = trimWide(utf8ToWide(value));
+        else if (key == "target_version") info.version = trimWide(utf8ToWide(value));
+        else if (key == "min_version") info.minVersion = trimWide(utf8ToWide(value));
+        else if (key == "message") info.notes = utf8ToWide(unescapeAscii(value));
+        else if (key == "gui_url") info.url = trimWide(utf8ToWide(value));
+        else if (key == "gui_sha256") info.sha256 = trimWide(utf8ToWide(value));
+        else if (key == "cli_url") info.cliUrl = trimWide(utf8ToWide(value));
+        else if (key == "cli_sha256") info.cliSha256 = trimWide(utf8ToWide(value));
+    }
+    const bool active = enabled == L"1" || enabled == L"true" || enabled == L"yes";
+    const bool forced = force == L"1" || force == L"true" || force == L"yes";
+    if (!active || !forced) return UpdateInfo{};
+    info.forced = true;
+    return info;
+}
+
+bool versionDiffers(const std::wstring& first, const std::wstring& second) {
+    auto parse = [](const std::wstring& text) {
+        std::vector<int> parts;
+        std::wstring number;
+        for (wchar_t ch : text) {
+            if (ch >= L'0' && ch <= L'9') number.push_back(ch);
+            else if (ch == L'.') {
+                parts.push_back(number.empty() ? 0 : std::stoi(number));
+                number.clear();
+            } else {
+                break;
+            }
+        }
+        if (!number.empty()) parts.push_back(std::stoi(number));
+        while (parts.size() < 3) parts.push_back(0);
+        return parts;
+    };
+    const auto a = parse(first);
+    const auto b = parse(second);
+    return a[0] != b[0] || a[1] != b[1] || a[2] != b[2];
 }
 
 bool versionIsNewer(const std::wstring& candidate, const std::wstring& current) {
@@ -1509,9 +1563,26 @@ struct AppState {
     }
 
     void checkForUpdates() {
-        if (!autoUpdateCheck) return;
         if (updateCheckStarted.exchange(true)) return;
         std::thread([this]() {
+            const std::string policyText =
+                httpGetText(kAnnouncementHost, L"/updates/policy.ini");
+            const UpdateInfo policy = parseForcePolicy(policyText);
+            const bool belowMinimum =
+                !policy.minVersion.empty() &&
+                versionIsNewer(policy.minVersion, currentAppVersion());
+            if (policy.forced && !policy.version.empty() &&
+                (versionDiffers(policy.version, currentAppVersion()) || belowMinimum) &&
+                !policy.url.empty() && !policy.sha256.empty() &&
+                !policy.cliUrl.empty() && !policy.cliSha256.empty()) {
+                auto* payload = new UpdateInfo(policy);
+                if (!PostMessageW(window, kUpdateAvailableMessage, 0,
+                                  reinterpret_cast<LPARAM>(payload))) {
+                    delete payload;
+                }
+                return;
+            }
+            if (!autoUpdateCheck) return;
             auto fetchSource = [](const std::wstring& host,
                                   const std::wstring& path) {
                 const auto started = std::chrono::steady_clock::now();
@@ -2604,7 +2675,8 @@ LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
     }
     switch (message) {
     case WM_CREATE: {
-        state->title = CreateWindowExW(0, L"STATIC", L"发现新版本",
+        state->title = CreateWindowExW(0, L"STATIC",
+                                       state->info.forced ? L"必须更新版本" : L"发现新版本",
                                        WS_CHILD | WS_VISIBLE | SS_LEFT,
                                        30, 28, 300, 34, window, nullptr,
                                        state->app->instance, nullptr);
@@ -2626,16 +2698,22 @@ LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
                                           30, 274, 400, 16, window, nullptr,
                                           state->app->instance, nullptr);
         SendMessageW(state->progress, PBM_SETRANGE32, 0, 100);
-        state->status = CreateWindowExW(0, L"STATIC", L"点击下方按钮下载并安装更新。",
+        state->status = CreateWindowExW(
+            0, L"STATIC",
+            state->info.forced
+                ? L"当前版本已停止支持，必须更新后才能继续使用。"
+                : L"点击下方按钮下载并安装更新。",
                                         WS_CHILD | WS_VISIBLE | SS_LEFT,
                                         30, 302, 400, 24, window, nullptr,
                                         state->app->instance, nullptr);
-        state->update = CreateWindowExW(0, L"BUTTON", L"更新",
+        state->update = CreateWindowExW(
+            0, L"BUTTON", state->info.forced ? L"立即更新" : L"更新",
                                         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                                         30, 370, 132, 40, window,
                                         reinterpret_cast<HMENU>(3001),
                                         state->app->instance, nullptr);
-        state->close = CreateWindowExW(0, L"BUTTON", L"稍后",
+        state->close = CreateWindowExW(0, L"BUTTON",
+                                       state->info.forced ? L"退出程序" : L"稍后",
                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                                        174, 370, 100, 40, window,
                                        reinterpret_cast<HMENU>(IDCANCEL),
@@ -2703,6 +2781,9 @@ LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
         if (LOWORD(wParam) == IDCANCEL) {
             state->cancel.store(true);
             DestroyWindow(window);
+            if (state->info.forced) {
+                PostMessageW(state->app->window, WM_CLOSE, 0, 0);
+            }
             return 0;
         }
         if (LOWORD(wParam) == 3001 && !state->worker.joinable()) {
@@ -2826,12 +2907,18 @@ LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
         if (wParam == VK_ESCAPE) {
             state->cancel.store(true);
             DestroyWindow(window);
+            if (state->info.forced) {
+                PostMessageW(state->app->window, WM_CLOSE, 0, 0);
+            }
             return 0;
         }
         break;
     case WM_CLOSE:
         state->cancel.store(true);
         DestroyWindow(window);
+        if (state->info.forced) {
+            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
+        }
         return 0;
     case WM_NCDESTROY:
         KillTimer(window, 1);
@@ -2866,7 +2953,8 @@ void showUpdateDialog(AppState* app, const UpdateInfo& info) {
     const int top = work.top + (work.bottom - work.top - size) / 2;
     EnableWindow(app->window, FALSE);
     HWND dialog = CreateWindowExW(
-        WS_EX_TOPMOST, L"CrucibleCppUpdateDialog", L"发现新版本",
+        WS_EX_TOPMOST, L"CrucibleCppUpdateDialog",
+        info.forced ? L"必须更新版本" : L"发现新版本",
         WS_POPUP | WS_VISIBLE, left, top, size, size, app->window, nullptr,
         app->instance, &state);
     if (!dialog) {

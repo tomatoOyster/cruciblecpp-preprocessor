@@ -23,6 +23,7 @@ import urllib.parse
 CONFIG_PATH = '/etc/cruciblecpp-admin/config.json'
 DB_PATH = '/var/lib/cruciblecpp-admin/telemetry.db'
 ANNOUNCEMENT_PATH = '/www/wwwroot/hfsdr.cn/announcement.ini'
+POLICY_PATH = '/www/wwwroot/hfsdr.cn/updates/policy.ini'
 START_TIME = int(time.time())
 PROJECT = 'CrucibleCpp'
 ONLINE_SECONDS = 300
@@ -150,6 +151,51 @@ def write_announcement(data):
         with open(temporary, 'w', encoding='utf-8') as handle:
             handle.write(content)
         os.replace(temporary, ANNOUNCEMENT_PATH)
+    except OSError as error:
+        raise RuntimeError(str(error))
+
+
+POLICY_KEYS = ('enabled', 'force', 'target_version', 'min_version', 'message',
+               'gui_url', 'gui_sha256', 'cli_url', 'cli_sha256')
+
+
+def read_policy():
+    data = {key: '' for key in POLICY_KEYS}
+    data['enabled'] = '1'
+    data['force'] = '0'
+    try:
+        with open(POLICY_PATH, 'r', encoding='utf-8') as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith(';') or line.startswith('#') or line.startswith('['):
+                    continue
+                if '=' not in line:
+                    continue
+                key, value = line.split('=', 1)
+                key = key.strip()
+                if key in data:
+                    data[key] = _ini_unescape(value.strip())
+    except OSError:
+        pass
+    return data
+
+
+def write_policy(data):
+    lines = ['[policy]']
+    for key in POLICY_KEYS:
+        lines.append(key + '=' + _ini_escape(data.get(key, '')))
+    content = '\n'.join(lines) + '\n'
+    backup = POLICY_PATH + '.bak'
+    try:
+        if os.path.exists(POLICY_PATH):
+            with open(POLICY_PATH, 'r', encoding='utf-8') as source:
+                old = source.read()
+            with open(backup, 'w', encoding='utf-8') as target:
+                target.write(old)
+        temporary = POLICY_PATH + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as handle:
+            handle.write(content)
+        os.replace(temporary, POLICY_PATH)
     except OSError as error:
         raise RuntimeError(str(error))
 
@@ -488,6 +534,9 @@ td.muted { color:var(--muted); white-space:nowrap; }
 .filters { display:flex; gap:7px; padding:13px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
 .filters button { border:1px solid var(--line); background:transparent; color:var(--muted); border-radius:20px; padding:6px 12px; cursor:pointer; font-size:11px; }
 .filters button.active { color:#041713; background:var(--accent); border-color:var(--accent); font-weight:700; }
+.policy-banner { display:flex; flex-direction:column; gap:3px; border:1px solid rgba(242,199,92,.28); background:rgba(242,199,92,.06); border-radius:10px; padding:12px 14px; margin-bottom:14px; }
+.policy-banner b { color:var(--gold); font-size:12px; }
+.policy-banner span { color:var(--muted); font-size:11px; }
 .form-body { padding:18px; }
 .form-body label { display:block; color:var(--muted); font-size:11px; }
 .form-body input[type=text], .form-body input:not([type]), .form-body textarea {
@@ -559,6 +608,7 @@ td.muted { color:var(--muted); white-space:nowrap; }
       <button data-view="users"><span class="ico">◎</span>用户</button>
       <button data-view="feedback"><span class="ico">✦</span>意见反馈<span id="fbBadge" class="pill gold" style="margin-left:auto;display:none"></span></button>
       <button data-view="announcement"><span class="ico">◉</span>公告</button>
+      <button data-view="policy"><span class="ico">⇧</span>版本控制</button>
     </div>
     <div class="side-foot"><span class="live"><i></i>系统在线</span><br><b>STABLE</b> · v3.1.3 · <span id="sideTime"></span></div>
   </aside>
@@ -663,6 +713,27 @@ td.muted { color:var(--muted); white-space:nowrap; }
           </div>
         </div>
       </section>
+      <section class="view" id="view-policy" hidden>
+        <div class="panel">
+          <div class="panel-head"><h2>强制版本控制</h2><span>客户端启动时读取 policy.ini</span></div>
+          <div class="form-body">
+            <div class="policy-banner"><b>强制模式</b><span>开启后，版本不匹配的客户端只能更新或退出；忽略“自动版本检查”设置。</span></div>
+            <label class="check"><input type="checkbox" id="polForce"> 启用强制更新</label>
+            <label class="check"><input type="checkbox" id="polEnabled" checked> 启用策略文件</label>
+            <div class="form-grid">
+              <label>目标版本<input id="polTarget" placeholder="3.1.4"></label>
+              <label>最低版本<input id="polMin" placeholder="3.1.3"></label>
+              <label>GUI 下载地址<input id="polGuiUrl" placeholder="https://.../cruciblecpp-gui.exe"></label>
+              <label>GUI SHA-256<input id="polGuiSha" placeholder="64 位 hex"></label>
+              <label>CLI 下载地址<input id="polCliUrl" placeholder="https://.../cruciblecpp-preprocessor.exe"></label>
+              <label>CLI SHA-256<input id="polCliSha" placeholder="64 位 hex"></label>
+            </div>
+            <label>强制提示<textarea id="polMessage" rows="4" placeholder="本版本已停止使用，请更新后继续。"></textarea></label>
+            <div class="form-actions"><button class="btn primary" id="polSave">保存策略</button><span id="polStatus" class="muted"></span></div>
+            <p class="form-note">策略写入 <code>/updates/policy.ini</code>，并保留 <code>.bak</code>。强制模式要求目标版本、GUI/CLI 地址和 SHA-256 均填写。</p>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 </div>
@@ -702,13 +773,14 @@ function setView(view) {
   state.view = view;
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + view; });
-  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback'], announcement:['公告管理','Publish the client announcement']};
+  const titles = {overview:['概览','Campaign telemetry & feedback overview'], users:['用户','Anonymous installations & usage'], feedback:['意见反馈','Read and triage user feedback'], announcement:['公告管理','Publish the client announcement'], policy:['版本控制','Force client versions and updates']};
   $('#pageTitle').textContent = titles[view][0];
   $('#pageSub').textContent = titles[view][1];
   if (view === 'overview') loadOverview();
   if (view === 'users') loadUsers();
   if (view === 'feedback') loadFeedback();
   if (view === 'announcement') loadAnnouncement();
+  if (view === 'policy') loadPolicy();
   $('#sidebar').classList.remove('open');
 }
 document.querySelectorAll('.nav button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
@@ -896,6 +968,45 @@ $('#annSave').addEventListener('click', async () => {
 $('#chartDays').addEventListener('change', async () => {
   try { drawChart(await api('/admin/api/activity?days=' + $('#chartDays').value)); } catch (e) { toast('加载趋势失败'); }
 });
+async function loadPolicy() {
+  try {
+    const d = await api('/admin/api/policy');
+    const p = d.policy;
+    $('#polEnabled').checked = p.enabled === '1';
+    $('#polForce').checked = p.force === '1';
+    $('#polTarget').value = p.target_version || '';
+    $('#polMin').value = p.min_version || '';
+    $('#polMessage').value = p.message || '';
+    $('#polGuiUrl').value = p.gui_url || '';
+    $('#polGuiSha').value = p.gui_sha256 || '';
+    $('#polCliUrl').value = p.cli_url || '';
+    $('#polCliSha').value = p.cli_sha256 || '';
+    $('#polStatus').textContent = p.force === '1' ? '当前：强制更新已开启' : '当前：未强制';
+  } catch (e) { toast('加载版本策略失败'); }
+}
+$('#polSave').addEventListener('click', async () => {
+  const payload = {
+    enabled: $('#polEnabled').checked ? '1' : '0',
+    force: $('#polForce').checked ? '1' : '0',
+    target_version: $('#polTarget').value.trim(),
+    min_version: $('#polMin').value.trim(),
+    message: $('#polMessage').value,
+    gui_url: $('#polGuiUrl').value.trim(),
+    gui_sha256: $('#polGuiSha').value.trim(),
+    cli_url: $('#polCliUrl').value.trim(),
+    cli_sha256: $('#polCliSha').value.trim()
+  };
+  if (payload.force === '1' && (!payload.target_version || !payload.gui_url || !payload.gui_sha256 || !payload.cli_url || !payload.cli_sha256)) {
+    toast('强制模式需要目标版本、GUI/CLI 地址和 SHA-256'); return;
+  }
+  try {
+    $('#polSave').disabled = true;
+    await api('/admin/api/policy', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    $('#polStatus').textContent = '已保存 · ' + new Date().toLocaleTimeString('zh-CN');
+    toast(payload.force === '1' ? '强制更新已开启' : '版本策略已保存');
+  } catch (e) { toast('保存版本策略失败'); }
+  finally { $('#polSave').disabled = false; }
+});
 $('#themeSelect').addEventListener('change', (e) => applyTheme(e.target.value));
 applyTheme(savedTheme);
 function clock() {
@@ -980,6 +1091,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.api_user_detail(query)
         if path == '/admin/api/announcement':
             return json_response(self, 200, {'ok': True, 'announcement': read_announcement()})
+        if path == '/admin/api/policy':
+            return json_response(self, 200, {'ok': True, 'policy': read_policy()})
         return json_response(self, 404, {'ok': False, 'error': 'not found'})
 
     def api_overview(self):
@@ -1177,6 +1290,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except RuntimeError as error:
                 return json_response(self, 500, {'ok': False, 'error': str(error)})
             return json_response(self, 200, {'ok': True, 'announcement': data})
+        if parsed.path == '/admin/api/policy':
+            data = {
+                'enabled': '1' if str(payload.get('enabled', '1')) in ('1', 'true', 'yes', 'on') else '0',
+                'force': '1' if str(payload.get('force', '0')) in ('1', 'true', 'yes', 'on') else '0',
+                'target_version': str(payload.get('target_version', '')).strip()[:32],
+                'min_version': str(payload.get('min_version', '')).strip()[:32],
+                'message': str(payload.get('message', ''))[:2000],
+                'gui_url': str(payload.get('gui_url', '')).strip()[:1000],
+                'gui_sha256': str(payload.get('gui_sha256', '')).strip()[:64],
+                'cli_url': str(payload.get('cli_url', '')).strip()[:1000],
+                'cli_sha256': str(payload.get('cli_sha256', '')).strip()[:64],
+            }
+            if data['force'] == '1' and (not data['target_version'] or not data['gui_url'] or not data['gui_sha256'] or not data['cli_url'] or not data['cli_sha256']):
+                return json_response(self, 400, {'ok': False, 'error': 'force requires target, GUI and CLI URL/hash'})
+            try:
+                write_policy(data)
+            except RuntimeError as error:
+                return json_response(self, 500, {'ok': False, 'error': str(error)})
+            return json_response(self, 200, {'ok': True, 'policy': data})
         try:
             feedback_id = int(payload.get('id', 0))
         except Exception:
