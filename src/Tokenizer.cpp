@@ -182,13 +182,44 @@ std::vector<Token> Tokenizer::tokenize(
     if (diagnostics) {
         std::uint32_t scanLine = 1;
         std::size_t lineStart = 0;
+        bool lineComment = false;
+        bool blockComment = false;
         for (std::size_t p = 0; p + 2 < n; ++p) {
-            if (s[p] == '\n') {
+            const char current = s[p];
+            if (lineComment) {
+                if (current == '\n') {
+                    lineComment = false;
+                    ++scanLine;
+                    lineStart = p + 1;
+                }
+                continue;
+            }
+            if (blockComment) {
+                if (current == '*' && s[p + 1] == '/') {
+                    blockComment = false;
+                    ++p;
+                } else if (current == '\n') {
+                    ++scanLine;
+                    lineStart = p + 1;
+                }
+                continue;
+            }
+            if (current == '/' && s[p + 1] == '/') {
+                lineComment = true;
+                ++p;
+                continue;
+            }
+            if (current == '/' && s[p + 1] == '*') {
+                blockComment = true;
+                ++p;
+                continue;
+            }
+            if (current == '\n') {
                 ++scanLine;
                 lineStart = p + 1;
                 continue;
             }
-            if (s[p] != '?' || s[p + 1] != '?') {
+            if (current != '?' || s[p + 1] != '?') {
                 continue;
             }
             char spelling = s[p + 2];

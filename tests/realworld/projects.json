@@ -41,5 +41,49 @@
         "std": "c++17"
       }
     ]
+  },
+  {
+    "name": "cpp_httplib",
+    "version": "0.18.3",
+    "url": "https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.18.3/httplib.h",
+    "sha256": "a0a0c13dc086663863dbe6730a19716f7d3744904b6205496e8301750814dbd5",
+    "header": "httplib.h",
+    "cases": [
+      {
+        "file": "tests/realworld/cases/cpp_httplib.cpp",
+        "std": "c++17"
+      }
+    ]
+  },
+  {
+    "name": "tomlplusplus",
+    "version": "3.4.0",
+    "url": "https://raw.githubusercontent.com/marzer/tomlplusplus/v3.4.0/toml.hpp",
+    "sha256": "6b5172ad4dd6519aec67b919181fa7a38a2234131e5b2afa232dfe444819783e",
+    "header": "toml.hpp",
+    "cases": [
+      {
+        "file": "tests/realworld/cases/tomlplusplus.cpp",
+        "std": "c++17"
+      }
+    ]
+  },
+  {
+    "name": "eigen",
+    "version": "3.4.0",
+    "url": "https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.zip",
+    "archive_sha256": "eba3f3d414d2f8cba2919c78ec6daab08fc71ba2ba4ae502b7e5d4d99fc02cda",
+    "archive": true,
+    "header": "eigen-3.4.0/Eigen/Dense",
+    "include": "eigen-3.4.0",
+    "cases": [
+      {
+        "file": "tests/realworld/cases/eigen.cpp",
+        "std": "c++17",
+        "args": [
+          "-DEIGEN_NO_DEBUG"
+        ]
+      }
+    ]
   }
 ]
