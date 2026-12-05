@@ -2,7 +2,6 @@
 #include "Preprocessor.h"
 #include "SettingsStore.h"
 #include "Sha256.h"
-#include "../src/Telemetry.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -40,8 +39,6 @@ constexpr UINT kRunDoneMessage = WM_APP + 1;
 constexpr UINT kLayoutMessage = WM_APP + 2;
 constexpr UINT kAuxDoneMessage = WM_APP + 3;
 constexpr UINT kAnnouncementMessage = WM_APP + 4;
-constexpr UINT kUpdateAvailableMessage = WM_APP + 30;
-constexpr UINT kIdentityMessage = WM_APP + 50;
 constexpr int kMaxDisplayBytes = 8 * 1024 * 1024;
 constexpr wchar_t kAnnouncementHost[] = L"hfsdr.cn";
 constexpr wchar_t kAnnouncementPath[] = L"/announcement.ini";
@@ -177,7 +174,7 @@ std::vector<UiThemePreset> uiThemePresets() {
 
 constexpr wchar_t kAgreementText[] = LR"AGREEMENT(CrucibleCpp 用户协议
 
-协议版本：3.2
+协议版本：3.3
 生效日期：2026 年 12 月 3 日
 开发者：BA3RZL
 适用范围：CrucibleCpp 官方 CLI、Windows GUI、源代码、文档及发行文件
@@ -269,27 +266,15 @@ yywxdm@outlook.com
 
 静态发行版不再依赖 MinGW 的 libstdc++-6.dll、libgcc_s_seh-1.dll 和 libwinpthread-1.dll，但仍依赖 Windows 系统 DLL 和 UCRT 系统组件。开发者不对第三方工具链、系统组件或运行环境的行为作出保证。
 
-9. 本地数据、匿名统计与隐私
+9. 本地数据、公告与隐私
 
 CLI 和 GUI 在本机执行预处理，GUI 调用本机 GCC 完成预处理、对比和编译。源代码、输出文件路径、文件名、文件内容、GCC 路径、Include 目录和宏定义不会上传。
 
-本软件会发送匿名使用统计，用于了解版本使用情况和改进产品。每次启动以及每次成功完成预处理时，客户端会向：
+CLI 完全离线，不包含遥测、账号、更新检查或任何网络请求。
 
-https://hfsdr.cn/api/telemetry
+GUI 仅保留公告功能：启动时从 https://hfsdr.cn/announcement.ini 获取公告。公告请求只包含普通的 HTTPS 请求，不发送软件版本、随机 ID、设备信息或使用统计。
 
-发送以下字段：
-
-随机生成的匿名安装 ID；
-事件类型（启动 / 成功预处理）；
-软件版本；
-平台（windows-x64）；
-前端类型（gui / cli）。
-
-随机 ID 保存在本机注册表 HKEY_CURRENT_USER\Software\CrucibleCpp\Telemetry。为了让随机 ID 严格绑定当前设备，客户端会读取 Windows MachineGuid，并在本地计算 SHA-256 后仅上传不可逆的设备哈希；不会上传原始 MachineGuid、机器名、IP 地址或文件路径。设备哈希只用于建立“设备 ↔ 随机 ID”的一对一绑定，防止复制 ID 到其他设备。
-
-用户可选填写用户名并保存在服务端；用户名会在管理后台显示，且全局不可重复。用户不能自行修改随机 ID；只能在设置中提交更换申请，由管理员审批后由服务端生成新的随机 ID。服务端不会在统计数据库中保存源码或文件内容。
-
-本地还会保存：
+本地保存：
 
 用户协议同意状态；
 GCC 路径、C++ 标准、PCH、行标记、注释等设置；
@@ -298,11 +283,7 @@ GUI 启动次数。
 
 这些本地设置写入 %APPDATA%\CrucibleCpp\settings.ini，并镜像到 HKEY_CURRENT_USER\Software\CrucibleCpp\Settings。
 
-用户主动提交意见反馈时，反馈正文会连同匿名安装 ID、软件版本和平台一起发送到 https://hfsdr.cn/api/feedback，并保存在管理后台，供开发者查看和处理。请不要在反馈中填写密码、密钥、源代码或其他敏感信息。
-
-用户名和更换随机 ID 的申请同样保存在服务端，只有管理员可以查看和审批。
-
-你可以在设置中执行“重置本地缓存”，删除本地设置和协议状态。随机 ID 与当前设备绑定，重置后重新启动会由服务端恢复同一随机 ID；只有管理员审批通过更换申请后才会生成新的随机 ID。
+你可以在设置中执行“重置本地缓存”，删除本地设置和协议状态。
 
 10. 协议变更与版本更新
 
@@ -658,506 +639,6 @@ std::string fetchAnnouncementText() {
 
 
 
-std::string feedbackEscape(const std::string& value) {
-    std::string result;
-    result.reserve(value.size() + 16);
-    for (char ch : value) {
-        switch (ch) {
-        case '\\': result += "\\\\"; break;
-        case '"': result += "\\\""; break;
-        case '\n': result += "\\n"; break;
-        case '\r': result += "\\r"; break;
-        case '\t': result += "\\t"; break;
-        default: result.push_back(ch); break;
-        }
-    }
-    return result;
-}
-
-bool submitFeedback(const std::wstring& id, const std::string& message) {
-    std::string ident;
-    ident.reserve(id.size());
-    for (wchar_t ch : id) {
-        if (ch < 128) ident.push_back(static_cast<char>(ch));
-    }
-    const std::string body =
-        std::string("{\"id\":\"") + feedbackEscape(ident) +
-        "\",\"message\":\"" + feedbackEscape(message) +
-        "\",\"version\":\"" + "3.1.4" +
-        "\",\"platform\":\"windows-x64\"}";
-    HINTERNET session = WinHttpOpen(
-        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return false;
-    WinHttpSetTimeouts(session, 4000, 4000, 4000, 8000);
-    HINTERNET connection = WinHttpConnect(session, kAnnouncementHost,
-                                          INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!connection) {
-        WinHttpCloseHandle(session);
-        return false;
-    }
-    HINTERNET request = WinHttpOpenRequest(
-        connection, L"POST", L"/api/feedback", nullptr, WINHTTP_NO_REFERER,
-        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    bool ok = false;
-    if (request) {
-        const std::wstring headers = L"Content-Type: application/json\r\n";
-        ok = WinHttpSendRequest(request, headers.c_str(),
-                                static_cast<DWORD>(-1L),
-                                const_cast<char*>(body.data()),
-                                static_cast<DWORD>(body.size()),
-                                static_cast<DWORD>(body.size()), 0) != FALSE &&
-             WinHttpReceiveResponse(request, nullptr) != FALSE;
-        if (ok) {
-            DWORD status = 0;
-            DWORD size = sizeof(status);
-            WinHttpQueryHeaders(request,
-                                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
-                                WINHTTP_NO_HEADER_INDEX);
-            ok = status >= 200 && status < 300;
-        }
-        WinHttpCloseHandle(request);
-    }
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return ok;
-}
-
-struct IdentityResult {
-    bool ok = false;
-    std::string id;
-    std::string username;
-    std::string requestStatus;
-    std::string banScope;
-    std::string banReason;
-    long long banUntil = 0;
-    std::string error;
-};
-
-std::size_t jsonValueStart(const std::string& text, const std::string& key) {
-    const std::string marker = "\"" + key + "\"";
-    const auto keyPos = text.find(marker);
-    if (keyPos == std::string::npos) return std::string::npos;
-    const auto colon = text.find(':', keyPos + marker.size());
-    if (colon == std::string::npos) return std::string::npos;
-    std::size_t pos = colon + 1;
-    while (pos < text.size() &&
-           (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' ||
-            text[pos] == '\n')) {
-        ++pos;
-    }
-    return pos;
-}
-
-std::string jsonStringValue(const std::string& text, const std::string& key) {
-    std::size_t pos = jsonValueStart(text, key);
-    if (pos == std::string::npos || pos >= text.size() || text[pos] != '"') {
-        return {};
-    }
-    ++pos;
-    std::string result;
-    while (pos < text.size()) {
-        char ch = text[pos++];
-        if (ch == '\\' && pos < text.size()) {
-            char next = text[pos++];
-            if (next == 'n') result.push_back('\n');
-            else if (next == 'r') result.push_back('\r');
-            else if (next == 't') result.push_back('\t');
-            else result.push_back(next);
-        } else if (ch == '"') {
-            break;
-        } else {
-            result.push_back(ch);
-        }
-    }
-    return result;
-}
-
-long long jsonNumberValue(const std::string& text, const std::string& key) {
-    std::size_t pos = jsonValueStart(text, key);
-    if (pos == std::string::npos || pos >= text.size()) return 0;
-    long long value = 0;
-    while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
-        value = value * 10 + (text[pos] - '0');
-        ++pos;
-    }
-    return value;
-}
-std::string postIdentityJson(const wchar_t* path, const std::string& body) {
-    HINTERNET session = WinHttpOpen(
-        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return {};
-    WinHttpSetTimeouts(session, 4000, 4000, 4000, 8000);
-    HINTERNET connection = WinHttpConnect(session, kAnnouncementHost,
-                                          INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!connection) {
-        WinHttpCloseHandle(session);
-        return {};
-    }
-    HINTERNET request = WinHttpOpenRequest(
-        connection, L"POST", path, nullptr, WINHTTP_NO_REFERER,
-        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    std::string response;
-    if (request) {
-        const std::wstring headers = L"Content-Type: application/json\r\n";
-        if (WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(-1L),
-                               const_cast<char*>(body.data()),
-                               static_cast<DWORD>(body.size()),
-                               static_cast<DWORD>(body.size()), 0) &&
-            WinHttpReceiveResponse(request, nullptr)) {
-            char buffer[4096];
-            DWORD read = 0;
-            while (WinHttpReadData(request, buffer, sizeof(buffer), &read) && read > 0) {
-                response.append(buffer, read);
-                if (response.size() > 32 * 1024) break;
-            }
-        }
-        WinHttpCloseHandle(request);
-    }
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return response;
-}
-
-IdentityResult syncIdentity(const std::wstring& id, const std::wstring& username) {
-    IdentityResult result;
-    const std::string device = wideToUtf8(crucible::telemetry::deviceFingerprint());
-    std::string ident;
-    for (wchar_t ch : id) if (ch < 128) ident.push_back(static_cast<char>(ch));
-    std::string body = "{\"device\":\"" + feedbackEscape(device) +
-                       "\",\"id\":\"" + feedbackEscape(ident) + "\"";
-    if (!username.empty()) {
-        body += ",\"username\":\"" + feedbackEscape(wideToUtf8(username)) + "\"";
-    }
-    body += "}";
-    const std::string response = postIdentityJson(L"/api/identity", body);
-    if (response.empty()) {
-        result.error = "network";
-        return result;
-    }
-    result.ok = response.find("\"ok\":true") != std::string::npos ||
-                response.find("\"ok\": true") != std::string::npos;
-    if (!result.ok) {
-        result.error = jsonStringValue(response, "error");
-        return result;
-    }
-    result.id = jsonStringValue(response, "id");
-    result.username = jsonStringValue(response, "username");
-    result.banScope = jsonStringValue(response, "scope");
-    result.banReason = jsonStringValue(response, "reason");
-    result.banUntil = jsonNumberValue(response, "until");
-    return result;
-}
-
-IdentityResult requestIdentityChange(const std::wstring& id) {
-    IdentityResult result;
-    const std::string device = wideToUtf8(crucible::telemetry::deviceFingerprint());
-    std::string ident;
-    for (wchar_t ch : id) if (ch < 128) ident.push_back(static_cast<char>(ch));
-    const std::string body = "{\"device\":\"" + feedbackEscape(device) +
-                             "\",\"id\":\"" + feedbackEscape(ident) + "\"}";
-    const std::string response = postIdentityJson(L"/api/identity/request", body);
-    if (response.empty()) {
-        result.error = "network";
-        return result;
-    }
-    result.ok = response.find("\"ok\":true") != std::string::npos ||
-                response.find("\"ok\": true") != std::string::npos;
-    if (!result.ok) {
-        result.error = jsonStringValue(response, "error");
-        return result;
-    }
-    result.requestStatus = jsonStringValue(response, "status");
-    return result;
-}
-
-IdentityResult submitIdentityAppeal(const std::wstring& id, const std::wstring& reason) {
-    IdentityResult result;
-    const std::string device = wideToUtf8(crucible::telemetry::deviceFingerprint());
-    const std::string body = "{\"device\":\"" + feedbackEscape(device) +
-                             "\",\"reason\":\"" +
-                             feedbackEscape(wideToUtf8(reason)) + "\"}";
-    const std::string response = postIdentityJson(L"/api/identity/appeal", body);
-    if (response.empty()) {
-        result.error = "network";
-        return result;
-    }
-    result.ok = response.find("\"ok\":true") != std::string::npos ||
-                response.find("\"ok\": true") != std::string::npos;
-    if (!result.ok) result.error = jsonStringValue(response, "error");
-    return result;
-}
-
-struct UpdateInfo {
-    std::wstring version;
-    std::wstring url;
-    std::wstring sha256;
-    std::wstring cliUrl;
-    std::wstring cliSha256;
-    std::wstring notes;
-    std::wstring minVersion;
-    bool forced = false;
-};
-
-std::string httpGetText(const std::wstring& host, const std::wstring& path) {
-    std::string result;
-    HINTERNET session = WinHttpOpen(
-        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return result;
-    WinHttpSetTimeouts(session, 4000, 4000, 4000, 8000);
-    HINTERNET connection = WinHttpConnect(session, host.c_str(),
-                                          INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!connection) {
-        WinHttpCloseHandle(session);
-        return result;
-    }
-    std::wstring requestPath = path;
-    requestPath += L"?ts=" + std::to_wstring(GetTickCount64());
-    HINTERNET request = WinHttpOpenRequest(
-        connection, L"GET", requestPath.c_str(), nullptr, WINHTTP_NO_REFERER,
-        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    if (!request) {
-        WinHttpCloseHandle(connection);
-        WinHttpCloseHandle(session);
-        return result;
-    }
-    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-    WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect,
-                     sizeof(redirect));
-    if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(request, nullptr)) {
-        DWORD status = 0;
-        DWORD size = sizeof(status);
-        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
-                            WINHTTP_NO_HEADER_INDEX);
-        if (status == 200) {
-            char buffer[4096];
-            DWORD read = 0;
-            while (WinHttpReadData(request, buffer, sizeof(buffer), &read) && read > 0) {
-                result.append(buffer, read);
-                if (result.size() > 256 * 1024) break;
-            }
-        }
-    }
-    WinHttpCloseHandle(request);
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return result;
-}
-
-std::wstring trimWide(std::wstring value) {
-    while (!value.empty() && (value.back() == L'\r' || value.back() == L'\n' ||
-                              value.back() == L' ' || value.back() == L'\t')) {
-        value.pop_back();
-    }
-    std::size_t first = 0;
-    while (first < value.size() &&
-           (value[first] == L' ' || value[first] == L'\t')) {
-        ++first;
-    }
-    return value.substr(first);
-}
-
-UpdateInfo parseUpdateManifest(const std::string& text) {
-    UpdateInfo info;
-    std::string line;
-    std::istringstream stream(text);
-    while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const auto equals = line.find('=');
-        if (equals == std::string::npos) continue;
-        std::string key = line.substr(0, equals);
-        std::string value = line.substr(equals + 1);
-        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
-        if (key == "version") info.version = trimWide(utf8ToWide(value));
-        else if (key == "url") info.url = trimWide(utf8ToWide(value));
-        else if (key == "sha256") info.sha256 = trimWide(utf8ToWide(value));
-        else if (key == "cli_url") info.cliUrl = trimWide(utf8ToWide(value));
-        else if (key == "cli_sha256") info.cliSha256 = trimWide(utf8ToWide(value));
-        else if (key == "notes") info.notes = utf8ToWide(value);
-    }
-    return info;
-}
-
-UpdateInfo parseForcePolicy(const std::string& text) {
-    UpdateInfo info;
-    std::string line;
-    std::istringstream stream(text);
-    std::wstring enabled;
-    std::wstring force;
-    while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const auto equals = line.find('=');
-        if (equals == std::string::npos) continue;
-        std::string key = line.substr(0, equals);
-        std::string value = line.substr(equals + 1);
-        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
-        if (key == "enabled") enabled = trimWide(utf8ToWide(value));
-        else if (key == "force") force = trimWide(utf8ToWide(value));
-        else if (key == "target_version") info.version = trimWide(utf8ToWide(value));
-        else if (key == "min_version") info.minVersion = trimWide(utf8ToWide(value));
-        else if (key == "message") info.notes = utf8ToWide(unescapeAscii(value));
-        else if (key == "gui_url") info.url = trimWide(utf8ToWide(value));
-        else if (key == "gui_sha256") info.sha256 = trimWide(utf8ToWide(value));
-        else if (key == "cli_url") info.cliUrl = trimWide(utf8ToWide(value));
-        else if (key == "cli_sha256") info.cliSha256 = trimWide(utf8ToWide(value));
-    }
-    const bool active = enabled == L"1" || enabled == L"true" || enabled == L"yes";
-    const bool forced = force == L"1" || force == L"true" || force == L"yes";
-    if (!active || !forced) return UpdateInfo{};
-    info.forced = true;
-    return info;
-}
-
-bool versionDiffers(const std::wstring& first, const std::wstring& second) {
-    auto parse = [](const std::wstring& text) {
-        std::vector<int> parts;
-        std::wstring number;
-        for (wchar_t ch : text) {
-            if (ch >= L'0' && ch <= L'9') number.push_back(ch);
-            else if (ch == L'.') {
-                parts.push_back(number.empty() ? 0 : std::stoi(number));
-                number.clear();
-            } else {
-                break;
-            }
-        }
-        if (!number.empty()) parts.push_back(std::stoi(number));
-        while (parts.size() < 3) parts.push_back(0);
-        return parts;
-    };
-    const auto a = parse(first);
-    const auto b = parse(second);
-    return a[0] != b[0] || a[1] != b[1] || a[2] != b[2];
-}
-
-bool versionIsNewer(const std::wstring& candidate, const std::wstring& current) {
-    auto parse = [](const std::wstring& text) {
-        std::vector<int> parts;
-        std::wstring number;
-        for (wchar_t ch : text) {
-            if (ch >= L'0' && ch <= L'9') number.push_back(ch);
-            else if (ch == L'.') {
-                parts.push_back(number.empty() ? 0 : std::stoi(number));
-                number.clear();
-            } else {
-                break;
-            }
-        }
-        if (!number.empty()) parts.push_back(std::stoi(number));
-        while (parts.size() < 3) parts.push_back(0);
-        return parts;
-    };
-    const auto left = parse(candidate);
-    const auto right = parse(current);
-    for (std::size_t i = 0; i < 3; ++i) {
-        if (left[i] != right[i]) return left[i] > right[i];
-    }
-    return false;
-}
-
-std::wstring currentAppVersion() {
-    return L"3.1.4";
-}
-
-std::string sha256File(const std::wstring& path) {
-    std::ifstream file(std::filesystem::path(path), std::ios::binary);
-    if (!file) return {};
-    crucible::Sha256 hash;
-    char buffer[64 * 1024];
-    while (file) {
-        file.read(buffer, sizeof(buffer));
-        const auto count = file.gcount();
-        if (count > 0) hash.update(buffer, static_cast<std::size_t>(count));
-    }
-    return hash.hexDigest();
-}
-
-bool downloadUpdate(const std::wstring& url, const std::wstring& destination,
-                    std::atomic<int>* progress, std::atomic<bool>* cancel,
-                    int progressBase = 0, int progressSpan = 100) {
-    URL_COMPONENTS components{};
-    components.dwStructSize = sizeof(components);
-    components.dwSchemeLength = static_cast<DWORD>(-1);
-    components.dwHostNameLength = static_cast<DWORD>(-1);
-    components.dwUrlPathLength = static_cast<DWORD>(-1);
-    components.dwExtraInfoLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &components)) return false;
-    const std::wstring host(components.lpszHostName, components.dwHostNameLength);
-    std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
-    if (components.dwExtraInfoLength > 0) {
-        path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
-    }
-    HINTERNET session = WinHttpOpen(
-        L"CrucibleCpp/3.1.4", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return false;
-    WinHttpSetTimeouts(session, 5000, 5000, 5000, 15000);
-    HINTERNET connection = WinHttpConnect(session, host.c_str(),
-                                          components.nPort, 0);
-    if (!connection) {
-        WinHttpCloseHandle(session);
-        return false;
-    }
-    HINTERNET request = WinHttpOpenRequest(
-        connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-        WINHTTP_DEFAULT_ACCEPT_TYPES,
-        components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
-    bool ok = false;
-    if (request) {
-        DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-        WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect,
-                         sizeof(redirect));
-        if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                               WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-            WinHttpReceiveResponse(request, nullptr)) {
-            DWORD status = 0;
-            DWORD size = sizeof(status);
-            WinHttpQueryHeaders(request,
-                                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
-                                WINHTTP_NO_HEADER_INDEX);
-            if (status == 200) {
-                DWORD total = 0;
-                DWORD totalSize = sizeof(total);
-                WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH |
-                                                 WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, &total,
-                                    &totalSize, WINHTTP_NO_HEADER_INDEX);
-                std::ofstream out(std::filesystem::path(destination),
-                                  std::ios::binary | std::ios::trunc);
-                if (out) {
-                    char buffer[64 * 1024];
-                    DWORD read = 0;
-                    DWORD written = 0;
-                    while (WinHttpReadData(request, buffer, sizeof(buffer), &read) &&
-                           read > 0) {
-                        if (cancel && cancel->load()) break;
-                        out.write(buffer, read);
-                        written += read;
-                        if (progress && total > 0) {
-                            progress->store(progressBase + static_cast<int>(
-                                std::min<DWORD>(static_cast<DWORD>(progressSpan),
-                                                written * static_cast<DWORD>(progressSpan) / total)));
-                        }
-                    }
-                    out.close();
-                    ok = !(cancel && cancel->load()) && out.good();
-                }
-            }
-        }
-        WinHttpCloseHandle(request);
-    }
-    WinHttpCloseHandle(connection);
-    WinHttpCloseHandle(session);
-    return ok;
-}
-
 struct ProcessResult {
     bool started = false;
     DWORD exitCode = 1;
@@ -1300,10 +781,6 @@ struct ColorRegion {
 };
 
 struct AppState;
-struct UpdateInfo;
-void showUpdateDialog(AppState* app, const UpdateInfo& info);
-void showBanWindow(AppState* app, const std::string& scope,
-                   const std::string& reason, long long until);
 void startColorPickMode(AppState* app);
 void stopColorPickMode(AppState* app);
 void updateColorPickHover(AppState* app, POINT point);
@@ -1378,14 +855,7 @@ struct AppState {
     bool agreementAccepted = false;
     bool alwaysShowAnnouncement = true;
     bool enableCompareGcc = true;
-    bool autoUpdateCheck = true;
-    bool updateTestCheck = false;
     bool settingsWritable = true;
-    std::wstring telemetryId;
-    std::wstring username;
-    std::wstring deviceHash;
-    std::thread identityWorker;
-    std::atomic<bool> updateCheckStarted{false};
     SettingsState* settingsState = nullptr;
     HWND colorOverlay = nullptr;
     bool colorPickMode = false;
@@ -1768,97 +1238,6 @@ struct AppState {
         });
     }
 
-    void syncIdentityFromServer() {
-        if (identityWorker.joinable()) return;
-        identityWorker = std::thread([this]() {
-            const IdentityResult result = syncIdentity(telemetryId, username);
-            auto* payload = new IdentityResult(result);
-            if (!PostMessageW(window, kIdentityMessage, 0,
-                              reinterpret_cast<LPARAM>(payload))) {
-                delete payload;
-            }
-        });
-    }
-
-    void checkForUpdates() {
-        if (updateCheckStarted.exchange(true)) return;
-        std::thread([this]() {
-            const std::string policyText =
-                httpGetText(kAnnouncementHost, L"/updates/policy.ini");
-            const UpdateInfo policy = parseForcePolicy(policyText);
-            const bool belowMinimum =
-                !policy.minVersion.empty() &&
-                versionIsNewer(policy.minVersion, currentAppVersion());
-            if (policy.forced && !policy.version.empty() &&
-                (versionDiffers(policy.version, currentAppVersion()) || belowMinimum) &&
-                !policy.url.empty() && !policy.sha256.empty() &&
-                !policy.cliUrl.empty() && !policy.cliSha256.empty()) {
-                auto* payload = new UpdateInfo(policy);
-                if (!PostMessageW(window, kUpdateAvailableMessage, 0,
-                                  reinterpret_cast<LPARAM>(payload))) {
-                    delete payload;
-                }
-                return;
-            }
-            if (!autoUpdateCheck) return;
-            auto fetchSource = [](const std::wstring& host,
-                                  const std::wstring& path) {
-                const auto started = std::chrono::steady_clock::now();
-                std::string text = httpGetText(host, path);
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - started).count();
-                struct Result {
-                    std::string text;
-                    long long milliseconds = 0;
-                    bool ok = false;
-                } result;
-                result.text = std::move(text);
-                result.milliseconds = elapsed;
-                result.ok = !result.text.empty();
-                return result;
-            };
-            std::string selectedText;
-            bool hasSelection = false;
-            if (updateTestCheck) {
-                selectedText = httpGetText(kAnnouncementHost, L"/updates/test.ini");
-                hasSelection = !selectedText.empty();
-            } else {
-                auto githubFuture = std::async(std::launch::async, [fetchSource]() {
-                    return fetchSource(L"raw.githubusercontent.com",
-                                       L"/tomatoOyster/cruciblecpp-preprocessor/main/updates/stable.ini");
-                });
-                auto serverFuture = std::async(std::launch::async, [fetchSource]() {
-                    return fetchSource(kAnnouncementHost, L"/updates/stable.ini");
-                });
-                auto github = githubFuture.get();
-                auto server = serverFuture.get();
-                if (github.ok && server.ok) {
-                    selectedText = github.milliseconds < server.milliseconds
-                                       ? github.text
-                                       : server.text;
-                    hasSelection = true;
-                } else if (github.ok) {
-                    selectedText = github.text;
-                    hasSelection = true;
-                } else if (server.ok) {
-                    selectedText = server.text;
-                    hasSelection = true;
-                }
-            }
-            if (!hasSelection) return;
-            const UpdateInfo info = parseUpdateManifest(selectedText);
-            if (info.version.empty() ||
-                !versionIsNewer(info.version, currentAppVersion())) {
-                return;
-            }
-            auto* payload = new UpdateInfo(info);
-            if (!PostMessageW(window, kUpdateAvailableMessage, 0,
-                              reinterpret_cast<LPARAM>(payload))) {
-                delete payload;
-            }
-        }).detach();
-    }
-
     void finishAnnouncement() {
         if (announcementWorker.joinable()) announcementWorker.join();
         if (!announcement.enabled || announcement.title.empty() ||
@@ -2122,10 +1501,9 @@ struct AppState {
     void loadSettings() {
         settings.begin();
         agreementAccepted = settings.flag(L"agreement", false) &&
-                            settings.get(L"agreementVersion") == L"3.1";
+                            settings.get(L"agreementVersion") == L"3.3";
         alwaysShowAnnouncement = settings.flag(L"alwaysShowAnnouncement", true);
         enableCompareGcc = settings.flag(L"enableCompareGcc", true);
-        autoUpdateCheck = settings.flag(L"autoUpdateCheck", true);
         uiFontSize = std::clamp(settings.number(L"uiFontSize", 13), 10, 26);
         codeFontSize = std::clamp(settings.number(L"codeFontSize", 15), 10, 28);
         announcementFontSize = std::clamp(settings.number(L"announcementFontSize", 13), 10, 30);
@@ -2174,7 +1552,6 @@ struct AppState {
         settings.set(L"keepComments", keepComments ? L"1" : L"0");
         settings.set(L"alwaysShowAnnouncement", alwaysShowAnnouncement ? L"1" : L"0");
         settings.set(L"enableCompareGcc", enableCompareGcc ? L"1" : L"0");
-        settings.set(L"autoUpdateCheck", autoUpdateCheck ? L"1" : L"0");
         settings.set(L"uiFontSize", std::to_wstring(uiFontSize));
         settings.set(L"codeFontSize", std::to_wstring(codeFontSize));
         settings.set(L"announcementFontSize", std::to_wstring(announcementFontSize));
@@ -2503,9 +1880,6 @@ struct AppState {
 
     void finishRun() {
         if (worker.joinable()) worker.join();
-        if (exitCode == 0 && !telemetryId.empty()) {
-            crucible::telemetry::sendAsync(telemetryId, "preprocess", "gui");
-        }
         setRunning(false);
         setText(outputView, editMultiline(utf8ToWide(resultOutput)).c_str());
         setText(diagView, editMultiline(utf8ToWide(resultDiagnostics)).c_str());
@@ -2790,38 +2164,6 @@ struct AppState {
         case kAnnouncementMessage:
             finishAnnouncement();
             return 0;
-        case kIdentityMessage: {
-            std::unique_ptr<IdentityResult> payload(
-                reinterpret_cast<IdentityResult*>(lParam));
-            if (payload && payload->ok) {
-                username = utf8ToWide(payload->username);
-                if (!payload->id.empty()) {
-                    const std::wstring official = utf8ToWide(payload->id);
-                    if (official != telemetryId) {
-                        telemetryId = official;
-                        crucible::telemetry::setAnonymousId(official);
-                    }
-                }
-                const bool guiBlocked =
-                    payload->banScope == "gui" || payload->banScope == "all";
-                const long long nowMs =
-                    static_cast<long long>(std::time(nullptr)) * 1000LL;
-                const bool notExpired = payload->banUntil == 0 ||
-                    payload->banUntil * 1000LL > nowMs;
-                if (guiBlocked && notExpired) {
-                    showBanWindow(this, payload->banScope, payload->banReason,
-                                  payload->banUntil);
-                }
-            }
-            if (identityWorker.joinable()) identityWorker.join();
-            return 0;
-        }
-        case kUpdateAvailableMessage: {
-            std::unique_ptr<UpdateInfo> payload(
-                reinterpret_cast<UpdateInfo*>(lParam));
-            if (payload) showUpdateDialog(this, *payload);
-            return 0;
-        }
         case WM_DROPFILES: {
             HDROP drop = reinterpret_cast<HDROP>(wParam);
             wchar_t file[32768]{};
@@ -2862,7 +2204,6 @@ struct AppState {
             return 0;
         case WM_DESTROY:
             if (announcementWorker.joinable()) announcementWorker.detach();
-            if (identityWorker.joinable()) identityWorker.join();
             KillTimer(window, 1);
             KillTimer(window, 2);
             saveSettings();
@@ -2886,582 +2227,6 @@ struct AppState {
     }
 };
 
-
-struct UpdateDialogState {
-    AppState* app = nullptr;
-    UpdateInfo info;
-    HWND window = nullptr;
-    HWND title = nullptr;
-    HWND current = nullptr;
-    HWND notes = nullptr;
-    HWND progress = nullptr;
-    HWND status = nullptr;
-    HWND update = nullptr;
-    HWND close = nullptr;
-    std::thread worker;
-    std::atomic<bool> cancel{false};
-    std::atomic<int> percent{0};
-};
-
-LRESULT CALLBACK UpdateDialogProc(HWND window, UINT message, WPARAM wParam,
-                                  LPARAM lParam) {
-    auto* state = reinterpret_cast<UpdateDialogState*>(
-        GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (!state) {
-        if (message == WM_NCCREATE) {
-            auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
-            state = static_cast<UpdateDialogState*>(create->lpCreateParams);
-            state->window = window;
-            SetWindowLongPtrW(window, GWLP_USERDATA,
-                              reinterpret_cast<LONG_PTR>(state));
-        } else {
-            return DefWindowProcW(window, message, wParam, lParam);
-        }
-    }
-    switch (message) {
-    case WM_CREATE: {
-        state->title = CreateWindowExW(0, L"STATIC",
-                                       state->info.forced ? L"必须更新版本" : L"发现新版本",
-                                       WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                       30, 28, 300, 34, window, nullptr,
-                                       state->app->instance, nullptr);
-        SendMessageW(state->title, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->titleFont), TRUE);
-        const std::wstring currentText =
-            L"当前版本 " + currentAppVersion() + L"   →   最新版本 " +
-            state->info.version;
-        state->current = CreateWindowExW(0, L"STATIC", currentText.c_str(),
-                                         WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                         30, 76, 400, 24, window, nullptr,
-                                         state->app->instance, nullptr);
-        state->notes = CreateWindowExW(0, L"STATIC", state->info.notes.c_str(),
-                                       WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                       30, 112, 400, 142, window, nullptr,
-                                       state->app->instance, nullptr);
-        state->progress = CreateWindowExW(0, PROGRESS_CLASSW, L"",
-                                          WS_CHILD | PBS_SMOOTH,
-                                          30, 274, 400, 16, window, nullptr,
-                                          state->app->instance, nullptr);
-        SendMessageW(state->progress, PBM_SETRANGE32, 0, 100);
-        state->status = CreateWindowExW(
-            0, L"STATIC",
-            state->info.forced
-                ? L"当前版本已停止支持，必须更新后才能继续使用。"
-                : L"点击下方按钮下载并安装更新。",
-                                        WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                        30, 302, 400, 24, window, nullptr,
-                                        state->app->instance, nullptr);
-        state->update = CreateWindowExW(
-            0, L"BUTTON", state->info.forced ? L"立即更新" : L"更新",
-                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                        30, 370, 132, 40, window,
-                                        reinterpret_cast<HMENU>(3001),
-                                        state->app->instance, nullptr);
-        state->close = CreateWindowExW(0, L"BUTTON",
-                                       state->info.forced ? L"退出程序" : L"稍后",
-                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                       174, 370, 100, 40, window,
-                                       reinterpret_cast<HMENU>(IDCANCEL),
-                                       state->app->instance, nullptr);
-        HWND x = CreateWindowExW(0, L"BUTTON", L"×",
-                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                 408, 10, 38, 32, window,
-                                 reinterpret_cast<HMENU>(IDCANCEL),
-                                 state->app->instance, nullptr);
-        SendMessageW(state->current, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(state->notes, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(state->status, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(state->update, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(state->close, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(x, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->subtitleFont), TRUE);
-        ShowWindow(state->progress, SW_HIDE);
-        SetTimer(window, 1, 200, nullptr);
-        return 0;
-    }
-    case WM_TIMER:
-        if (wParam == 1) {
-            const int percent = state->percent.load();
-            SendMessageW(state->progress, PBM_SETPOS, static_cast<WPARAM>(percent), 0);
-            if (percent > 0) {
-                SetWindowTextW(state->status,
-                               (L"正在下载更新… " + std::to_wstring(percent) + L"%").c_str());
-            }
-            return 0;
-        }
-        break;
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT paint{};
-        HDC dc = BeginPaint(window, &paint);
-        RECT client{};
-        GetClientRect(window, &client);
-        HBRUSH background = CreateSolidBrush(kPanel);
-        FillRect(dc, &client, background);
-        DeleteObject(background);
-        HPEN border = CreatePen(PS_SOLID, 1, kBorder);
-        HGDIOBJ oldPen = SelectObject(dc, border);
-        HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-        Rectangle(dc, 0, 0, client.right, client.bottom);
-        SelectObject(dc, oldBrush);
-        SelectObject(dc, oldPen);
-        DeleteObject(border);
-        EndPaint(window, &paint);
-        return 0;
-    }
-    case WM_CTLCOLORSTATIC: {
-        HDC dc = reinterpret_cast<HDC>(wParam);
-        SetBkMode(dc, OPAQUE);
-        SetBkColor(dc, kPanel);
-        SetTextColor(dc, kText);
-        return reinterpret_cast<LRESULT>(state->app->panelBrush);
-    }
-    case WM_COMMAND:
-        if (LOWORD(wParam) == IDCANCEL) {
-            state->cancel.store(true);
-            DestroyWindow(window);
-            if (state->info.forced) {
-                PostMessageW(state->app->window, WM_CLOSE, 0, 0);
-            }
-            return 0;
-        }
-        if (LOWORD(wParam) == 3001 && !state->worker.joinable()) {
-            SetWindowTextW(state->status, L"正在下载更新…");
-            EnableWindow(state->update, FALSE);
-            ShowWindow(state->progress, SW_SHOW);
-            state->worker = std::thread([state]() {
-                wchar_t localAppData[MAX_PATH * 2]{};
-                const DWORD length = GetEnvironmentVariableW(
-                    L"LOCALAPPDATA", localAppData,
-                    static_cast<DWORD>(std::size(localAppData)));
-                std::filesystem::path directory =
-                    length > 0 ? std::filesystem::path(localAppData) / L"CrucibleCpp" /
-                                     L"updates"
-                               : std::filesystem::temp_directory_path();
-                std::error_code ec;
-                std::filesystem::create_directories(directory, ec);
-                std::wstring safeVersion = state->info.version;
-                for (wchar_t& ch : safeVersion) {
-                    if (!(ch >= L'0' && ch <= L'9') && ch != L'.') ch = L'_';
-                }
-                const std::filesystem::path downloadedGui =
-                    directory / (L"cruciblecpp-gui-" + safeVersion + L".exe");
-                const std::filesystem::path downloadedCli =
-                    directory / (L"cruciblecpp-cli-" + safeVersion + L".exe");
-                auto verifyFile = [](const std::filesystem::path& path,
-                                     std::wstring expected) -> bool {
-                    std::string actual = sha256File(path.wstring());
-                    std::transform(expected.begin(), expected.end(), expected.begin(),
-                                   [](wchar_t ch) {
-                                       return static_cast<wchar_t>(towlower(ch));
-                                   });
-                    std::transform(actual.begin(), actual.end(), actual.begin(),
-                                   [](char ch) { return static_cast<char>(tolower(ch)); });
-                    return !actual.empty() &&
-                           actual == std::string(expected.begin(), expected.end());
-                };
-                if (state->info.cliUrl.empty() || state->info.cliSha256.empty()) {
-                    PostMessageW(state->window, WM_APP + 31, 4, 0);
-                    return;
-                }
-                if (!downloadUpdate(state->info.url, downloadedGui.wstring(),
-                                    &state->percent, &state->cancel, 0, 80) ||
-                    state->cancel.load()) {
-                    PostMessageW(state->window, WM_APP + 31, 1, 0);
-                    return;
-                }
-                if (!downloadUpdate(state->info.cliUrl, downloadedCli.wstring(),
-                                    &state->percent, &state->cancel, 80, 20) ||
-                    state->cancel.load()) {
-                    PostMessageW(state->window, WM_APP + 31, 1, 0);
-                    return;
-                }
-                state->percent.store(100);
-                if (!verifyFile(downloadedGui, state->info.sha256) ||
-                    !verifyFile(downloadedCli, state->info.cliSha256)) {
-                    PostMessageW(state->window, WM_APP + 31, 2, 0);
-                    return;
-                }
-                wchar_t module[MAX_PATH * 2]{};
-                GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
-                const std::filesystem::path helper =
-                    directory / (L"CrucibleCppUpdater-" +
-                                 std::to_wstring(GetCurrentProcessId()) + L".exe");
-                if (!CopyFileW(module, helper.c_str(), FALSE)) {
-                    PostMessageW(state->window, WM_APP + 31, 3, 0);
-                    return;
-                }
-                const std::filesystem::path cliTarget =
-                    std::filesystem::path(module).parent_path() /
-                    L"cruciblecpp-preprocessor.exe";
-                std::wstring command = L"\"" + helper.wstring() +
-                                      L"\" --apply-update \"" + module +
-                                      L"\" \"" + downloadedGui.wstring() +
-                                      L"\" \"" + cliTarget.wstring() +
-                                      L"\" \"" + downloadedCli.wstring() + L"\" " +
-                                      std::to_wstring(GetCurrentProcessId());
-                STARTUPINFOW startup{};
-                startup.cb = sizeof(startup);
-                startup.dwFlags = STARTF_USESHOWWINDOW;
-                startup.wShowWindow = SW_HIDE;
-                PROCESS_INFORMATION process{};
-                if (!CreateProcessW(helper.c_str(), command.data(), nullptr, nullptr,
-                                    FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                                    &startup, &process)) {
-                    PostMessageW(state->window, WM_APP + 31, 3, 0);
-                    return;
-                }
-                CloseHandle(process.hThread);
-                CloseHandle(process.hProcess);
-                PostMessageW(state->window, WM_APP + 31, 0, 0);
-            });
-            return 0;
-        }
-        break;
-    case WM_APP + 32:
-        SendMessageW(state->progress, PBM_SETPOS,
-                     static_cast<WPARAM>(state->percent.load()), 0);
-        if (state->percent.load() > 0) {
-            SetWindowTextW(state->status,
-                           (L"正在下载更新… " +
-                            std::to_wstring(state->percent.load()) + L"%").c_str());
-        }
-        return 0;
-    case WM_APP + 31:
-        if (state->worker.joinable()) state->worker.join();
-        if (wParam == 0) {
-            SetWindowTextW(state->status, L"更新已下载，正在重启…");
-            DestroyWindow(state->window);
-            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
-            return 0;
-        }
-        EnableWindow(state->update, TRUE);
-        ShowWindow(state->progress, SW_HIDE);
-        SetWindowTextW(state->update, L"重试");
-        SetWindowTextW(state->status,
-                       wParam == 2 ? L"更新文件校验失败，请重试。"
-                                   : L"更新失败，请检查网络后重试。");
-        return 0;
-    case WM_KEYDOWN:
-        if (wParam == VK_ESCAPE) {
-            state->cancel.store(true);
-            DestroyWindow(window);
-            if (state->info.forced) {
-                PostMessageW(state->app->window, WM_CLOSE, 0, 0);
-            }
-            return 0;
-        }
-        break;
-    case WM_CLOSE:
-        state->cancel.store(true);
-        DestroyWindow(window);
-        if (state->info.forced) {
-            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
-        }
-        return 0;
-    case WM_NCDESTROY:
-        KillTimer(window, 1);
-        state->cancel.store(true);
-        if (state->worker.joinable()) state->worker.join();
-        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-        return 0;
-    }
-    return DefWindowProcW(window, message, wParam, lParam);
-}
-
-struct BanState {
-    AppState* app = nullptr;
-    std::wstring reason;
-    long long until = 0;
-    std::string scope;
-    HWND window = nullptr;
-    HWND edit = nullptr;
-    HWND status = nullptr;
-    HWND submit = nullptr;
-    std::thread worker;
-};
-
-std::wstring banTimeText(long long until) {
-    if (!until) return L"永久封禁";
-    const std::time_t value = static_cast<std::time_t>(until);
-    std::tm* local = std::localtime(&value);
-    if (!local) return L"未知时间";
-    wchar_t buffer[64]{};
-    swprintf(buffer, 64, L"%04d-%02d-%02d %02d:%02d",
-             local->tm_year + 1900, local->tm_mon + 1, local->tm_mday,
-             local->tm_hour, local->tm_min);
-    return buffer;
-}
-
-LRESULT CALLBACK BanWindowProc(HWND window, UINT message, WPARAM wParam,
-                               LPARAM lParam) {
-    auto* state = reinterpret_cast<BanState*>(
-        GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (!state) {
-        if (message == WM_NCCREATE) {
-            auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
-            state = static_cast<BanState*>(create->lpCreateParams);
-            state->window = window;
-            SetWindowLongPtrW(window, GWLP_USERDATA,
-                              reinterpret_cast<LONG_PTR>(state));
-        } else {
-            return DefWindowProcW(window, message, wParam, lParam);
-        }
-    }
-    switch (message) {
-    case WM_CREATE: {
-        HWND title = CreateWindowExW(0, L"STATIC", L"账号已被封禁",
-                                     WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                     28, 22, 520, 32, window, nullptr,
-                                     state->app->instance, nullptr);
-        SendMessageW(title, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->titleFont), TRUE);
-        const std::wstring info =
-            L"范围：" + std::wstring(state->scope == "all" ? L"GUI 和 CLI" : L"仅 GUI") +
-            L"\n解封时间：" + banTimeText(state->until) +
-            L"\n原因：" + state->reason;
-        HWND infoView = CreateWindowExW(0, L"STATIC", info.c_str(),
-                                        WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                        28, 62, 530, 84, window, nullptr,
-                                        state->app->instance, nullptr);
-        SendMessageW(infoView, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        HWND label = CreateWindowExW(0, L"STATIC", L"申诉理由",
-                                     WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                     28, 154, 120, 20, window, nullptr,
-                                     state->app->instance, nullptr);
-        SendMessageW(label, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        state->edit = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", L"",
-            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE |
-                ES_AUTOVSCROLL | ES_WANTRETURN,
-            28, 178, 520, 82, window, nullptr, state->app->instance, nullptr);
-        SendMessageW(state->edit, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        state->submit = CreateWindowExW(
-            0, L"BUTTON", L"提交申诉",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            28, 276, 140, 38, window, reinterpret_cast<HMENU>(5001),
-            state->app->instance, nullptr);
-        HWND exitButton = CreateWindowExW(
-            0, L"BUTTON", L"退出程序",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            180, 276, 120, 38, window, reinterpret_cast<HMENU>(IDCANCEL),
-            state->app->instance, nullptr);
-        state->status = CreateWindowExW(
-            0, L"STATIC", L"如果你认为这是误封，可以填写理由提交申诉。",
-            WS_CHILD | WS_VISIBLE | SS_LEFT, 28, 324, 520, 24, window,
-            nullptr, state->app->instance, nullptr);
-        for (HWND control : {state->submit, exitButton, state->status}) {
-            SendMessageW(control, WM_SETFONT,
-                         reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        }
-        return 0;
-    }
-    case WM_COMMAND:
-        if (LOWORD(wParam) == 5001 && !state->worker.joinable()) {
-            const int length = GetWindowTextLengthW(state->edit);
-            std::wstring reason(static_cast<std::size_t>(length) + 1, L'\0');
-            GetWindowTextW(state->edit, reason.data(), length + 1);
-            reason.resize(static_cast<std::size_t>(length));
-            if (reason.size() < 2) {
-                SetWindowTextW(state->status, L"请填写至少 2 个字的申诉理由。");
-                return 0;
-            }
-            EnableWindow(state->submit, FALSE);
-            SetWindowTextW(state->status, L"正在提交申诉…");
-            state->worker = std::thread([state, reason]() {
-                const IdentityResult result =
-                    submitIdentityAppeal(state->app->telemetryId, reason);
-                auto* payload = new IdentityResult(result);
-                PostMessageW(state->window, WM_APP + 61, 0,
-                             reinterpret_cast<LPARAM>(payload));
-            });
-            return 0;
-        }
-        if (LOWORD(wParam) == IDCANCEL) {
-            DestroyWindow(window);
-            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
-            return 0;
-        }
-        break;
-    case WM_APP + 61: {
-        std::unique_ptr<IdentityResult> payload(
-            reinterpret_cast<IdentityResult*>(lParam));
-        if (state->worker.joinable()) state->worker.join();
-        EnableWindow(state->submit, TRUE);
-        if (payload && payload->ok) {
-            SetWindowTextW(state->status, L"申诉已提交，等待管理员审批。");
-        } else {
-            const std::wstring error =
-                payload ? utf8ToWide(payload->error) : L"网络错误";
-            SetWindowTextW(state->status,
-                           error.empty() ? L"提交失败，请稍后重试。" : error.c_str());
-        }
-        return 0;
-    }
-    case WM_KEYDOWN:
-        if (wParam == VK_ESCAPE) {
-            DestroyWindow(window);
-            PostMessageW(state->app->window, WM_CLOSE, 0, 0);
-            return 0;
-        }
-        break;
-    case WM_CLOSE:
-        DestroyWindow(window);
-        PostMessageW(state->app->window, WM_CLOSE, 0, 0);
-        return 0;
-    case WM_NCDESTROY:
-        if (state->worker.joinable()) state->worker.join();
-        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-        delete state;
-        return 0;
-    }
-    return DefWindowProcW(window, message, wParam, lParam);
-}
-
-void showBanWindow(AppState* app, const std::string& scope,
-                   const std::string& reason, long long until) {
-    static bool registered = false;
-    if (!registered) {
-        WNDCLASSEXW windowClass{};
-        windowClass.cbSize = sizeof(windowClass);
-        windowClass.lpfnWndProc = BanWindowProc;
-        windowClass.hInstance = app->instance;
-        windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        windowClass.hbrBackground = app->panelBrush;
-        windowClass.lpszClassName = L"CrucibleCppBanWindow";
-        if (!RegisterClassExW(&windowClass)) return;
-        registered = true;
-    }
-    auto* state = new BanState();
-    state->app = app;
-    state->scope = scope;
-    state->reason = utf8ToWide(reason);
-    state->until = until;
-    RECT work{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    const int width = 590;
-    const int height = 380;
-    const int left = work.left + (work.right - work.left - width) / 2;
-    const int top = work.top + (work.bottom - work.top - height) / 2;
-    EnableWindow(app->window, FALSE);
-    HWND window = CreateWindowExW(
-        WS_EX_TOPMOST, L"CrucibleCppBanWindow", L"账号已被封禁",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        left, top, width, height, app->window, nullptr, app->instance, state);
-    if (!window) {
-        delete state;
-        EnableWindow(app->window, TRUE);
-    }
-}
-
-void showUpdateDialog(AppState* app, const UpdateInfo& info) {
-    static bool registered = false;
-    if (!registered) {
-        WNDCLASSEXW windowClass{};
-        windowClass.cbSize = sizeof(windowClass);
-        windowClass.lpfnWndProc = UpdateDialogProc;
-        windowClass.hInstance = app->instance;
-        windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        windowClass.hbrBackground = app->panelBrush;
-        windowClass.lpszClassName = L"CrucibleCppUpdateDialog";
-        if (!RegisterClassExW(&windowClass)) return;
-        registered = true;
-    }
-    UpdateDialogState state;
-    state.app = app;
-    state.info = info;
-    RECT work{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    const int size = 460;
-    const int left = work.left + (work.right - work.left - size) / 2;
-    const int top = work.top + (work.bottom - work.top - size) / 2;
-    EnableWindow(app->window, FALSE);
-    HWND dialog = CreateWindowExW(
-        WS_EX_TOPMOST, L"CrucibleCppUpdateDialog",
-        info.forced ? L"必须更新版本" : L"发现新版本",
-        WS_POPUP | WS_VISIBLE, left, top, size, size, app->window, nullptr,
-        app->instance, &state);
-    if (!dialog) {
-        EnableWindow(app->window, TRUE);
-        return;
-    }
-    UpdateWindow(dialog);
-    MSG message{};
-    while (IsWindow(dialog) && GetMessageW(&message, nullptr, 0, 0)) {
-        if (!IsDialogMessageW(dialog, &message)) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-    EnableWindow(app->window, TRUE);
-}
-
-int applyUpdateFiles(const std::wstring& targetGui, const std::wstring& sourceGui,
-                     const std::wstring& targetCli, const std::wstring& sourceCli,
-                     DWORD processId) {
-    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, processId);
-    if (process) {
-        WaitForSingleObject(process, 60000);
-        CloseHandle(process);
-    }
-    auto replaceFile = [](const std::wstring& target,
-                          const std::wstring& source) -> bool {
-        const std::wstring backup = target + L".old";
-        const bool existed =
-            GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES;
-        for (int attempt = 0; attempt < 80; ++attempt) {
-            DeleteFileW(backup.c_str());
-            if (existed &&
-                !MoveFileExW(target.c_str(), backup.c_str(),
-                             MOVEFILE_REPLACE_EXISTING)) {
-                Sleep(250);
-                continue;
-            }
-            if (CopyFileW(source.c_str(), target.c_str(), FALSE)) return true;
-            if (existed) {
-                MoveFileExW(backup.c_str(), target.c_str(),
-                            MOVEFILE_REPLACE_EXISTING);
-            }
-            Sleep(250);
-        }
-        return false;
-    };
-    const std::wstring guiBackup = targetGui + L".old";
-    const bool guiReplaced = replaceFile(targetGui, sourceGui);
-    bool cliReplaced = false;
-    if (guiReplaced) cliReplaced = replaceFile(targetCli, sourceCli);
-    if (!guiReplaced || !cliReplaced) {
-        if (guiReplaced) {
-            MoveFileExW(guiBackup.c_str(), targetGui.c_str(),
-                        MOVEFILE_REPLACE_EXISTING);
-        }
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
-        PROCESS_INFORMATION child{};
-        CreateProcessW(targetGui.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
-                       nullptr, nullptr, &startup, &child);
-        if (child.hThread) CloseHandle(child.hThread);
-        if (child.hProcess) CloseHandle(child.hProcess);
-        return 1;
-    }
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION child{};
-    CreateProcessW(targetGui.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
-                   nullptr, nullptr, &startup, &child);
-    if (child.hThread) CloseHandle(child.hThread);
-    if (child.hProcess) CloseHandle(child.hProcess);
-    return 0;
-}
 
 struct OptionsState {
     AppState* app = nullptr;
@@ -4105,7 +2870,6 @@ struct SettingsState {
     HWND window = nullptr;
     HWND announcement = nullptr;
     HWND compare = nullptr;
-    HWND autoUpdate = nullptr;
     HWND fontHeader = nullptr;
     HWND colorHeader = nullptr;
     HWND uiValue = nullptr;
@@ -4120,21 +2884,6 @@ struct SettingsState {
     HWND spacingTrack = nullptr;
     HWND gapValue = nullptr;
     HWND gapTrack = nullptr;
-    HWND feedbackHeader = nullptr;
-    HWND feedbackEdit = nullptr;
-    HWND feedbackSubmit = nullptr;
-    HWND feedbackStatus = nullptr;
-    std::thread feedbackWorker;
-    HWND identityHeader = nullptr;
-    HWND identityIdLabel = nullptr;
-    HWND identityId = nullptr;
-    HWND usernameLabel = nullptr;
-    HWND usernameEdit = nullptr;
-    HWND usernameSave = nullptr;
-    HWND requestId = nullptr;
-    HWND identityStatus = nullptr;
-    std::thread identityWorker;
-    bool identityOpen = false;
     HWND themePreset = nullptr;
     HWND wheel = nullptr;
     HWND colorMode = nullptr;
@@ -4148,7 +2897,6 @@ struct SettingsState {
     HWND compareNote = nullptr;
     bool fontOpen = false;
     bool colorOpen = false;
-    bool feedbackOpen = false;
     bool fullScreenMode = false;
     bool fontDirty = false;
     RECT normalRect{};
@@ -4181,8 +2929,6 @@ int settingsExpandedHeight(const SettingsState* state) {
     int height = 460;
     if (state->fontOpen) height += 230;
     if (state->colorOpen) height += 360;
-    if (state->feedbackOpen) height += 230;
-    if (state->identityOpen) height += 220;
     return height;
 }
 
@@ -4214,38 +2960,14 @@ void layoutSettings(SettingsState* state, int width, int height) {
     if (state->colorOpen) {
         MoveWindow(state->themePreset, margin, y, width - 2 * margin, 200, TRUE);
         y += 32;
-        const int feedbackReserve = 36 + (state->feedbackOpen ? 200 : 0);
         const int wheelHeight = std::min(
-            240, std::max(120, height - y - 130 - feedbackReserve));
+            240, std::max(120, height - y - 166));
         MoveWindow(state->wheel, margin, y, width - 2 * margin, wheelHeight, TRUE);
         y += wheelHeight + 8;
         MoveWindow(state->colorMode, margin, y, 190, 32, TRUE);
         MoveWindow(state->applyColor, margin + 198, y, 150, 32, TRUE);
         MoveWindow(state->colorStatus, margin + 356, y + 5, width - 2 * margin - 356, 24, TRUE);
         y += 44;
-    }
-    MoveWindow(state->feedbackHeader, margin, y, headerWidth, 34, TRUE);
-    y += row;
-    if (state->feedbackOpen) {
-        MoveWindow(state->feedbackEdit, margin, y, width - 2 * margin, 120, TRUE);
-        MoveWindow(state->feedbackSubmit, margin, y + 132, 130, 34, TRUE);
-        MoveWindow(state->feedbackStatus, margin + 144, y + 138,
-                   width - 2 * margin - 144, 24, TRUE);
-        y += 190;
-    }
-    MoveWindow(state->identityHeader, margin, y, headerWidth, 34, TRUE);
-    y += row;
-    if (state->identityOpen) {
-        MoveWindow(state->identityIdLabel, margin, y, width - 2 * margin, 18, TRUE);
-        MoveWindow(state->identityId, margin, y + 20, width - 2 * margin, 26, TRUE);
-        MoveWindow(state->usernameLabel, margin, y + 54, width - 2 * margin, 18, TRUE);
-        MoveWindow(state->usernameEdit, margin, y + 74,
-                   width - 2 * margin - 130, 28, TRUE);
-        MoveWindow(state->usernameSave, width - margin - 120, y + 74, 120, 28, TRUE);
-        MoveWindow(state->requestId, margin, y + 116, 170, 30, TRUE);
-        MoveWindow(state->identityStatus, margin + 182, y + 120,
-                   width - 2 * margin - 182, 24, TRUE);
-        y += 160;
     }
     const int footer = height - 54;
     MoveWindow(state->reset, margin, footer, 150, 34, TRUE);
@@ -4438,8 +3160,6 @@ void commitSettings(SettingsState* state) {
         SendMessageW(state->announcement, BM_GETCHECK, 0, 0) == BST_CHECKED;
     state->app->enableCompareGcc =
         SendMessageW(state->compare, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    state->app->autoUpdateCheck =
-        SendMessageW(state->autoUpdate, BM_GETCHECK, 0, 0) == BST_CHECKED;
     state->app->uiFontSize = static_cast<int>(
         SendMessageW(state->uiTrack, TBM_GETPOS, 0, 0));
     state->app->codeFontSize = static_cast<int>(
@@ -4486,10 +3206,6 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                          checkStyle, 22, 88, 520, 26, window,
                                          reinterpret_cast<HMENU>(3002),
                                          state->app->instance, nullptr);
-        state->autoUpdate = CreateWindowExW(0, L"BUTTON", L"开启自动版本检查",
-                                             checkStyle, 22, 118, 520, 26, window,
-                                             reinterpret_cast<HMENU>(3004),
-                                             state->app->instance, nullptr);
         state->fontHeader = CreateWindowExW(0, L"BUTTON", L"▶  字体与间距",
                                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                                             22, 152, 260, 34, window,
@@ -4571,85 +3287,6 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                                              WS_CHILD | SS_LEFT,
                                              378, 435, 270, 24, window, nullptr,
                                              state->app->instance, nullptr);
-        state->feedbackHeader = CreateWindowExW(
-            0, L"BUTTON", L"▶  意见反馈",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            22, 224, 260, 34, window, reinterpret_cast<HMENU>(4009),
-            state->app->instance, nullptr);
-        state->feedbackEdit = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", L"",
-            WS_CHILD | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
-            22, 260, 600, 120, window, nullptr, state->app->instance, nullptr);
-        state->feedbackSubmit = CreateWindowExW(
-            0, L"BUTTON", L"提交反馈",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
-            22, 392, 130, 34, window, reinterpret_cast<HMENU>(4010),
-            state->app->instance, nullptr);
-        state->feedbackStatus = CreateWindowExW(
-            0, L"STATIC", L"",
-            WS_CHILD | SS_LEFT,
-            166, 398, 600, 24, window, nullptr, state->app->instance, nullptr);
-        SendMessageW(state->feedbackEdit, EM_SETLIMITTEXT, 4000, 0);
-        SendMessageW(state->feedbackHeader, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(state->feedbackEdit, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(state->feedbackSubmit, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        SendMessageW(state->feedbackStatus, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        ShowWindow(state->feedbackEdit, SW_HIDE);
-        ShowWindow(state->feedbackSubmit, SW_HIDE);
-        ShowWindow(state->feedbackStatus, SW_HIDE);
-        state->identityHeader = CreateWindowExW(
-            0, L"BUTTON", L"▶  身份与用户名",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            22, 260, 260, 34, window, reinterpret_cast<HMENU>(4030),
-            state->app->instance, nullptr);
-        state->identityIdLabel = CreateWindowExW(
-            0, L"STATIC", L"随机 ID（只读，与当前设备绑定）",
-            WS_CHILD | SS_LEFT, 22, 300, 600, 18, window, nullptr,
-            state->app->instance, nullptr);
-        state->identityId = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", state->app->telemetryId.c_str(),
-            WS_CHILD | ES_READONLY, 22, 300, 600, 26, window, nullptr,
-            state->app->instance, nullptr);
-        state->usernameLabel = CreateWindowExW(
-            0, L"STATIC", L"用户名（2-24 位，全局唯一，可留空）",
-            WS_CHILD | SS_LEFT, 22, 338, 600, 18, window, nullptr,
-            state->app->instance, nullptr);
-        state->usernameEdit = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", state->app->username.c_str(),
-            WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 22, 338, 470, 28, window,
-            nullptr, state->app->instance, nullptr);
-        state->usernameSave = CreateWindowExW(
-            0, L"BUTTON", L"保存用户名", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
-            602, 338, 120, 28, window, reinterpret_cast<HMENU>(4031),
-            state->app->instance, nullptr);
-        state->requestId = CreateWindowExW(
-            0, L"BUTTON", L"申请更换随机 ID", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
-            22, 378, 170, 30, window, reinterpret_cast<HMENU>(4032),
-            state->app->instance, nullptr);
-        state->identityStatus = CreateWindowExW(
-            0, L"STATIC", L"随机 ID 与设备绑定；每天只能申请一次。",
-            WS_CHILD | SS_LEFT, 204, 382, 520, 24, window, nullptr,
-            state->app->instance, nullptr);
-        SendMessageW(state->identityId, EM_SETLIMITTEXT, 64, 0);
-        SendMessageW(state->usernameEdit, EM_SETLIMITTEXT, 24, 0);
-        for (HWND control : {state->identityHeader, state->identityIdLabel,
-                             state->identityId, state->usernameLabel,
-                             state->usernameEdit, state->usernameSave,
-                             state->requestId, state->identityStatus}) {
-            SendMessageW(control, WM_SETFONT,
-                         reinterpret_cast<WPARAM>(state->app->uiFont), TRUE);
-        }
-        ShowWindow(state->identityIdLabel, SW_HIDE);
-        ShowWindow(state->identityId, SW_HIDE);
-        ShowWindow(state->usernameLabel, SW_HIDE);
-        ShowWindow(state->usernameEdit, SW_HIDE);
-        ShowWindow(state->usernameSave, SW_HIDE);
-        ShowWindow(state->requestId, SW_HIDE);
-        ShowWindow(state->identityStatus, SW_HIDE);
         state->reset = CreateWindowExW(0, L"BUTTON", L"重置本地缓存",
                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                                        22, 300, 150, 34, window,
@@ -4686,8 +3323,6 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                      state->app->alwaysShowAnnouncement ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(state->compare, BM_SETCHECK,
                      state->app->enableCompareGcc ? BST_CHECKED : BST_UNCHECKED, 0);
-        SendMessageW(state->autoUpdate, BM_SETCHECK,
-                     state->app->autoUpdateCheck ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(state->uiTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 26));
         SendMessageW(state->codeTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 28));
         SendMessageW(state->announcementTrack, TBM_SETRANGE, TRUE, MAKELPARAM(10, 26));
@@ -4841,87 +3476,6 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                          SWP_NOMOVE | SWP_NOZORDER);
             return 0;
         }
-        if (LOWORD(wParam) == 4009) {
-            state->feedbackOpen = !state->feedbackOpen;
-            SetWindowTextW(state->feedbackHeader,
-                           state->feedbackOpen ? L"▼  意见反馈" : L"▶  意见反馈");
-            for (HWND control : {state->feedbackEdit, state->feedbackSubmit,
-                                 state->feedbackStatus}) {
-                ShowWindow(control, state->feedbackOpen ? SW_SHOW : SW_HIDE);
-            }
-            RECT work{};
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-            const int desired = std::min(settingsExpandedHeight(state),
-                                         static_cast<int>(work.bottom - work.top) - 40);
-            SetWindowPos(window, nullptr, 0, 0, 850, desired,
-                         SWP_NOMOVE | SWP_NOZORDER);
-            return 0;
-        }
-        if (LOWORD(wParam) == 4010 && !state->feedbackWorker.joinable()) {
-            const int length = GetWindowTextLengthW(state->feedbackEdit);
-            std::wstring message(static_cast<std::size_t>(std::max(0, length)) + 1, L'\0');
-            GetWindowTextW(state->feedbackEdit, message.data(), length + 1);
-            message.resize(static_cast<std::size_t>(std::max(0, length)));
-            const auto first = message.find_first_not_of(L" \t\r\n");
-            if (first == std::wstring::npos) {
-                SetWindowTextW(state->feedbackStatus, L"请先输入反馈内容。");
-                return 0;
-            }
-            const auto last = message.find_last_not_of(L" \t\r\n");
-            message = message.substr(first, last - first + 1);
-            EnableWindow(state->feedbackSubmit, FALSE);
-            SetWindowTextW(state->feedbackStatus, L"正在提交…");
-            state->feedbackWorker = std::thread([state, message]() {
-                const bool ok = submitFeedback(state->app->telemetryId,
-                                               wideToUtf8(message));
-                PostMessageW(state->window, WM_APP + 40, ok ? 1 : 0, 0);
-            });
-            return 0;
-        }
-        if (LOWORD(wParam) == 4030) {
-            state->identityOpen = !state->identityOpen;
-            SetWindowTextW(state->identityHeader,
-                           state->identityOpen ? L"▼  身份与用户名" : L"▶  身份与用户名");
-            for (HWND control : {state->identityIdLabel, state->identityId,
-                                 state->usernameLabel, state->usernameEdit,
-                                 state->usernameSave, state->requestId,
-                                 state->identityStatus}) {
-                ShowWindow(control, state->identityOpen ? SW_SHOW : SW_HIDE);
-            }
-            RECT work{};
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-            const int desired = std::min(settingsExpandedHeight(state),
-                                         static_cast<int>(work.bottom - work.top) - 40);
-            SetWindowPos(window, nullptr, 0, 0, 850, desired,
-                         SWP_NOMOVE | SWP_NOZORDER);
-            return 0;
-        }
-        if (LOWORD(wParam) == 4031 && !state->identityWorker.joinable()) {
-            const int length = GetWindowTextLengthW(state->usernameEdit);
-            std::wstring name(static_cast<std::size_t>(std::max(0, length)) + 1, L'\0');
-            GetWindowTextW(state->usernameEdit, name.data(), length + 1);
-            name.resize(static_cast<std::size_t>(std::max(0, length)));
-            EnableWindow(state->usernameSave, FALSE);
-            SetWindowTextW(state->identityStatus, L"正在保存用户名…");
-            state->identityWorker = std::thread([state, name]() {
-                const IdentityResult result = syncIdentity(state->app->telemetryId, name);
-                auto* payload = new IdentityResult(result);
-                PostMessageW(state->window, WM_APP + 51, 1,
-                             reinterpret_cast<LPARAM>(payload));
-            });
-            return 0;
-        }
-        if (LOWORD(wParam) == 4032 && !state->identityWorker.joinable()) {
-            EnableWindow(state->requestId, FALSE);
-            SetWindowTextW(state->identityStatus, L"正在提交更换申请…");
-            state->identityWorker = std::thread([state]() {
-                const IdentityResult result = requestIdentityChange(state->app->telemetryId);
-                auto* payload = new IdentityResult(result);
-                PostMessageW(state->window, WM_APP + 51, 2,
-                             reinterpret_cast<LPARAM>(payload));
-            });
-            return 0;
-        }
         if (LOWORD(wParam) == 4020 && HIWORD(wParam) == CBN_SELCHANGE) {
             const int preset = static_cast<int>(
                 SendMessageW(state->themePreset, CB_GETCURSEL, 0, 0));
@@ -5014,47 +3568,8 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         stopColorPickMode(state->app);
         DestroyWindow(window);
         return 0;
-    case WM_APP + 51: {
-        std::unique_ptr<IdentityResult> payload(
-            reinterpret_cast<IdentityResult*>(lParam));
-        if (state->identityWorker.joinable()) state->identityWorker.join();
-        EnableWindow(state->usernameSave, TRUE);
-        EnableWindow(state->requestId, TRUE);
-        if (payload && payload->ok) {
-            if (!payload->id.empty()) {
-                const std::wstring official = utf8ToWide(payload->id);
-                state->app->telemetryId = official;
-                crucible::telemetry::setAnonymousId(official);
-                SetWindowTextW(state->identityId, official.c_str());
-            }
-            if (wParam == 1) {
-                state->app->username = utf8ToWide(payload->username);
-                SetWindowTextW(state->usernameEdit, state->app->username.c_str());
-                SetWindowTextW(state->identityStatus, L"用户名已保存。");
-            } else {
-                SetWindowTextW(state->identityStatus, L"更换申请已提交，等待管理员审批。");
-            }
-        } else {
-            const std::wstring error = payload ? utf8ToWide(payload->error) : L"网络错误";
-            SetWindowTextW(state->identityStatus,
-                           error.empty() ? L"操作失败，请稍后重试。" : error.c_str());
-        }
-        return 0;
-    }
-    case WM_APP + 40:
-        if (state->feedbackWorker.joinable()) state->feedbackWorker.join();
-        EnableWindow(state->feedbackSubmit, TRUE);
-        if (wParam == 1) {
-            SetWindowTextW(state->feedbackEdit, L"");
-            SetWindowTextW(state->feedbackStatus, L"反馈已提交，谢谢！");
-        } else {
-            SetWindowTextW(state->feedbackStatus, L"提交失败，请稍后重试。");
-        }
-        return 0;
     case WM_NCDESTROY:
         KillTimer(window, 11);
-        if (state->feedbackWorker.joinable()) state->feedbackWorker.join();
-        if (state->identityWorker.joinable()) state->identityWorker.join();
         stopColorPickMode(state->app);
         state->app->settingsState = nullptr;
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
@@ -5371,18 +3886,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
-    int argumentCount = 0;
-    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
-    if (arguments && argumentCount >= 7 &&
-        std::wcscmp(arguments[1], L"--apply-update") == 0) {
-        const DWORD pid = static_cast<DWORD>(wcstoul(arguments[6], nullptr, 10));
-        const int result = applyUpdateFiles(arguments[2], arguments[3],
-                                            arguments[4], arguments[5], pid);
-        LocalFree(arguments);
-        return result;
-    }
-    if (arguments) LocalFree(arguments);
-
     // Prefer per-monitor v2; otherwise Windows virtualizes GetClientRect on
     // high-DPI displays and the layout no longer matches the real window.
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -5521,12 +4024,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         }
     }
 
-    state.updateTestCheck =
-        GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--update-test");
-    state.telemetryId = crucible::telemetry::anonymousId();
-    crucible::telemetry::sendAsync(state.telemetryId, "launch", "gui");
-    state.syncIdentityFromServer();
-    state.checkForUpdates();
 
     if (!state.settingsWritable &&
         !(GetCommandLineW() && std::wcsstr(GetCommandLineW(), L"--run"))) {

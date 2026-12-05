@@ -1,7 +1,6 @@
 #include "Charset.h"
 #include "GccDiscovery.h"
 #include "Preprocessor.h"
-#include "Telemetry.h"
 
 #include <algorithm>
 #include <chrono>
@@ -827,31 +826,6 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    const std::wstring telemetryId = crucible::telemetry::anonymousId();
-    const auto ban = crucible::telemetry::checkBan(telemetryId);
-    if (ban.blocked) {
-        std::wstring until;
-        if (ban.until == 0) {
-            until = L"永久封禁";
-        } else {
-            const std::time_t value = static_cast<std::time_t>(ban.until);
-            const std::tm* local = std::localtime(&value);
-            wchar_t buffer[64]{};
-            if (local) {
-                swprintf(buffer, 64, L"%04d-%02d-%02d %02d:%02d",
-                         local->tm_year + 1900, local->tm_mon + 1,
-                         local->tm_mday, local->tm_hour, local->tm_min);
-            }
-            until = buffer;
-        }
-        std::wcerr << L"账号已被封禁，CLI 无法使用。\n"
-                   << L"解封时间：" << until << L"\n"
-                   << L"原因：" << crucible::telemetry::utf8ToWide(ban.reason)
-                   << L"\n请打开 GUI 填写申诉。\n";
-        return 3;
-    }
-    crucible::telemetry::sendAsync(telemetryId, "launch", "cli");
-
     int result = 0;
     for (std::size_t index = 0; index < inputs.size(); ++index) {
         crucible::PreprocessorOptions fileOptions = options;
@@ -866,9 +840,6 @@ int main(int argc, char** argv) {
         }
         crucible::Preprocessor preprocessor(std::move(fileOptions));
         const int code = preprocessor.run();
-        if (code == 0) {
-            crucible::telemetry::sendBlocking(telemetryId, "preprocess", "cli");
-        }
         if (code != 0 && result == 0) {
             result = code;
         }
