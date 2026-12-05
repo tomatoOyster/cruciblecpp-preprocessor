@@ -46,6 +46,14 @@ endif()
 add_compile_case(simple test_simple.cpp)
 add_compile_case(embed_base64 test_embed_base64.cpp)
 add_compile_case(include_comment test_include_comment.cpp)
+add_compile_case(include_guard test_include_guard.cpp)
+add_test(NAME include_guard_skip
+    COMMAND ${PREPROCESSOR} ${TEST_PREPROCESSOR_ARGS} -P --verbose
+            -I ${TEST_INCLUDE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_include_guard.cpp
+            -o ${CMAKE_CURRENT_BINARY_DIR}/include_guard_verbose.i)
+set_tests_properties(include_guard_skip
+    PROPERTIES PASS_REGULAR_EXPRESSION "skipped 2 guarded include")
 add_compile_case(function_macro test_function_macro.cpp)
 add_compile_case(conditional test_conditional.cpp)
 add_compile_case(include test_include/main.h)

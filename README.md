@@ -116,6 +116,12 @@ GUI 已通过 manifest 固定为管理员权限启动。CLI 默认普通权限�
 - GUI 不发送使用统计、用户名、随机 ID、设备信息或反馈。
 - GUI 不再检查更新，也不包含自动更新器。
 
+### Include guard 快速路径
+
+当前文件或 include 头文件符合标准 include guard 形状（文件开头 `#ifndef GUARD` / `#if !defined(GUARD)`，紧接着 `#define GUARD`，匹配的 `#endif` 封闭整个文件）时，首次解析会记录 guard 宏。
+
+之后再次 include 该文件，只要 guard 宏已定义，就在读取和 tokenize 之前直接跳过整个文件，只保留依赖记录和 include 图边。带前置代码、guard 内 `#undef GUARD` 或 `#endif` 后仍有代码的文件不会被误判。
+
 ### GUI 公告
 
 公告文件位于服务器：

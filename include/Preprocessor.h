@@ -235,6 +235,11 @@ private:
     std::string baseFile_;
     std::vector<IncludeFrame> includeStack_;
     std::unordered_map<std::string, SourceLocation> poisoned_;
+    // canonical path -> include-guard macro for files that have a safe
+    // whole-file guard. Once the macro is defined, later includes can skip
+    // reading and tokenizing the file entirely.
+    std::unordered_map<std::string, std::string> includeGuards_;
+    std::size_t guardedIncludeSkips_ = 0;
     std::unordered_set<std::string> reportedPoisonUses_;
     bool currentSystemHeader_ = false;
     int lineDelta_ = 0;

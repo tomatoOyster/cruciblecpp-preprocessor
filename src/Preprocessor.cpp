@@ -129,6 +129,104 @@ bool isDirectiveLine(const std::vector<Token>& line) {
     return false;
 }
 
+std::vector<Token> significantLine(const std::vector<Token>& line) {
+    std::vector<Token> result;
+    result.reserve(line.size());
+    for (const auto& token : line) {
+        if (token.kind != TokenKind::Comment &&
+            token.kind != TokenKind::Newline) {
+            result.push_back(token);
+        }
+    }
+    return result;
+}
+
+// Detect a conventional include guard whose conditional opens the file and
+// whose #endif closes the file. We only accept the narrow shape that is safe
+// to skip wholesale when the guard macro is already defined:
+//
+//   #ifndef GUARD
+//   #define GUARD
+//   ...
+//   #endif
+//
+// or the equivalent #if !defined(GUARD). Code before the guard, an #undef of
+// the guard, or trailing code after the matching #endif makes the file
+// ineligible.
+std::string detectIncludeGuard(
+    const std::vector<std::vector<Token>>& lines) {
+    std::vector<std::size_t> significant;
+    significant.reserve(lines.size());
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!significantLine(lines[i]).empty()) significant.push_back(i);
+    }
+    if (significant.size() < 3) return {};
+
+    const auto& first = lines[significant[0]];
+    if (first.size() < 3 || !first[0].isPunct("#")) return {};
+
+    std::string guard;
+    if (first[1].isIdentifier("ifndef")) {
+        if (first.size() != 3 || first[2].kind != TokenKind::Identifier) {
+            return {};
+        }
+        guard = first[2].text;
+    } else if (first[1].isIdentifier("if")) {
+        // #if !defined(GUARD)
+        if (first.size() == 7 && first[2].isPunct("!") &&
+            first[3].isIdentifier("defined") && first[4].isPunct("(") &&
+            first[5].kind == TokenKind::Identifier && first[6].isPunct(")")) {
+            guard = first[5].text;
+        } else if (first.size() == 5 && first[2].isPunct("!") &&
+                   first[3].isIdentifier("defined") &&
+                   first[4].kind == TokenKind::Identifier) {
+            guard = first[4].text;
+        }
+    }
+    if (guard.empty()) return {};
+
+    const auto& defineLine = lines[significant[1]];
+    if (defineLine.size() < 3 || !defineLine[0].isPunct("#") ||
+        !defineLine[1].isIdentifier("define") ||
+        defineLine[2].kind != TokenKind::Identifier ||
+        defineLine[2].text != guard) {
+        return {};
+    }
+
+    int depth = 0;
+    std::size_t closing = lines.size();
+    for (std::size_t k = significant[0]; k < lines.size(); ++k) {
+        const auto significantTokens = significantLine(lines[k]);
+        if (significantTokens.size() < 2 ||
+            !significantTokens[0].isPunct("#")) {
+            continue;
+        }
+        const std::string& directive = significantTokens[1].text;
+        if (directive == "if" || directive == "ifdef" ||
+            directive == "ifndef") {
+            ++depth;
+        } else if (directive == "endif") {
+            if (depth == 0) return {};
+            --depth;
+            if (depth == 0) {
+                closing = k;
+                break;
+            }
+        } else if (directive == "undef" &&
+                   significantTokens.size() >= 3 &&
+                   significantTokens[2].kind == TokenKind::Identifier &&
+                   significantTokens[2].text == guard) {
+            return {};
+        }
+    }
+    if (depth != 0 || closing == lines.size()) return {};
+
+    for (std::size_t k = closing + 1; k < lines.size(); ++k) {
+        if (!significantLine(lines[k]).empty()) return {};
+    }
+    return guard;
+}
+
 std::string trim(std::string_view text) {
     std::size_t begin = 0;
     std::size_t end = text.size();
@@ -1319,7 +1417,8 @@ int Preprocessor::run() {
     }
     if (options_.verbose) {
         std::cerr << "cruciblecpp: processed " << filesProcessed_
-                  << " file(s), " << diagnostics_.errorCount()
+                  << " file(s), skipped " << guardedIncludeSkips_
+                  << " guarded include(s), " << diagnostics_.errorCount()
                   << " error(s)\n";
     }
     return diagnostics_.hasError() ? 1 : 0;
@@ -1338,6 +1437,12 @@ bool Preprocessor::processFile(const std::filesystem::path& path,
     }
     recordDependency(path);
     if (includes_->isOnce(path)) {
+        return true;
+    }
+    const std::string canonicalPath = includes_->canonicalKey(path);
+    const auto guard = includeGuards_.find(canonicalPath);
+    if (guard != includeGuards_.end() && macros_->contains(guard->second)) {
+        ++guardedIncludeSkips_;
         return true;
     }
     if (includeLevel_ >= options_.maxIncludeDepth) {
@@ -1430,6 +1535,13 @@ void Preprocessor::processTokenStream(std::shared_ptr<SourceFile> file) {
     }
     if (!current.empty()) {
         lines.push_back(std::move(current));
+    }
+
+    if (!currentPath_.empty()) {
+        const std::string guardMacro = detectIncludeGuard(lines);
+        if (!guardMacro.empty()) {
+            includeGuards_[includes_->canonicalKey(currentPath_)] = guardMacro;
+        }
     }
 
     auto adjustLine = [&](std::vector<Token>& lineTokens,

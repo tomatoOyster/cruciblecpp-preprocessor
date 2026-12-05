@@ -1,0 +1,4 @@
+#ifndef CRUCIBLE_TEST_GUARD
+#define CRUCIBLE_TEST_GUARD
+#define GUARDED_VALUE 42
+#endif
