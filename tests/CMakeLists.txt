@@ -32,7 +32,7 @@ if(TEST_GCC_VERSION STREQUAL "15")
     endforeach()
 endif()
 
-if(GCC13_COMPILER AND GCC14_COMPILER)
+if(GCC13_COMPILER AND GCC14_COMPILER AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/multi_gcc/run_matrix.py)
     add_test(NAME multi_gcc_matrix
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/multi_gcc/run_matrix.py
@@ -185,7 +185,7 @@ add_negative_case(nostdinc_angle nostdinc_angle.cpp -nostdinc)
 set(GCC_TESTSUITE_DIR "" CACHE PATH
     "Optional GCC 15.2 testsuite g++.dg/cpp directory")
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if(WIN32 AND Python3_Interpreter_FOUND AND GCC_TESTSUITE_DIR AND TEST_GCC_VERSION STREQUAL "15")
+if(WIN32 AND Python3_Interpreter_FOUND AND GCC_TESTSUITE_DIR AND TEST_GCC_VERSION STREQUAL "15" AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/gcc_testsuite/run_gcc_tests.py)
     add_test(NAME gcc_testsuite_cpp
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/gcc_testsuite/run_gcc_tests.py
@@ -195,7 +195,7 @@ if(WIN32 AND Python3_Interpreter_FOUND AND GCC_TESTSUITE_DIR AND TEST_GCC_VERSIO
                 --report ${CMAKE_CURRENT_BINARY_DIR}/gcc-testsuite-report.json)
     set_tests_properties(gcc_testsuite_cpp PROPERTIES TIMEOUT 600)
 endif()
-if(WIN32 AND Python3_Interpreter_FOUND)
+if(WIN32 AND Python3_Interpreter_FOUND AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/realworld/run_realworld.py AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/differential/run_differential.py)
     add_test(NAME realworld_corpus
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/realworld/run_realworld.py
