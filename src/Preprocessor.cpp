@@ -975,9 +975,19 @@ Preprocessor::Preprocessor(PreprocessorOptions options)
         if (discovery.found) {
             compilerPath_ = pathToUtf8(discovery.compiler);
             compilerVersion_ = discovery.version;
+            std::string macroError;
+            const std::string runtimeMacros = queryPredefinedMacros(
+                discovery.compiler, options_.standard, false, macroError);
+            const std::string libraryMacros = queryPredefinedMacros(
+                discovery.compiler, options_.standard, true, macroError);
             profile_ = std::make_unique<GccProfile>(makeGccProfile(
                 options_.gccMajor, options_.standard, discovery.version,
-                discovery.targetTriple, discovery.includeDirs));
+                discovery.targetTriple, discovery.includeDirs,
+                runtimeMacros, libraryMacros));
+            if (options_.verbose && runtimeMacros.empty()) {
+                std::cerr << "cruciblecpp: GCC macro query failed: "
+                          << macroError << '\n';
+            }
             if (options_.verbose) {
                 std::cerr << "cruciblecpp: GCC";
                 if (!discovery.version.empty()) {
@@ -1171,6 +1181,7 @@ bool Preprocessor::loadGccProfile() {
     std::string line;
     bool ok = true;
     while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.rfind("#define ", 0) != 0) {
             continue;
         }

@@ -26,7 +26,9 @@ struct GccProfile {
     std::string abi;
     std::string standard;
     std::string standardLibrary = "libstdc++";
-    std::string_view predefinedMacrosText;
+    // Runtime compiler macros when available, otherwise the static table.
+    std::string predefinedMacrosText;
+    std::string standardLibraryMacrosText;
     std::vector<std::filesystem::path> includeDirs;
 
     bool builtinAvailable(std::string_view name) const;
@@ -45,7 +47,9 @@ struct GccProfile {
 GccProfile makeGccProfile(int major, std::string_view standard,
                           std::string version = {},
                           std::string targetTriple = {},
-                          std::vector<std::filesystem::path> includeDirs = {});
+                          std::vector<std::filesystem::path> includeDirs = {},
+                          std::string predefinedMacros = {},
+                          std::string standardLibraryMacros = {});
 
 std::string gccPlatformFromTarget(std::string_view targetTriple);
 std::string gccAbiFromTarget(std::string_view targetTriple);

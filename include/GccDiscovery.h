@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace crucible {
@@ -23,5 +24,13 @@ GccDiscovery discoverGcc(const std::filesystem::path& compiler);
 
 // All compiler paths found on PATH, in PATH order.
 std::vector<std::filesystem::path> gccCandidatesFromPath();
+
+// Query the compiler's real predefined macros for a C++ standard. When
+// standardLibrary is true, include bits/c++config.h so libstdc++ feature
+// macros (for example __GLIBCXX__ and _GLIBCXX_USE_CXX11_ABI) are included.
+std::string queryPredefinedMacros(const std::filesystem::path& compiler,
+                                  std::string_view standard,
+                                  bool standardLibrary,
+                                  std::string& error);
 
 } // namespace crucible

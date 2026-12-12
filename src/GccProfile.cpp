@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <sstream>
+#include <unordered_set>
 #include <utility>
 
 #include "GccProfileData.inc"
@@ -42,6 +43,68 @@ std::string_view profileTextFor(int major, std::string_view standard) {
     if (cxx14) return kGccProfileCxx14Text;
     if (cxx17) return kGccProfileCxx17Text;
     return kGccProfileCxx20Text;
+}
+
+bool endsWith(std::string_view value, std::string_view suffix) {
+    return value.size() >= suffix.size() &&
+           value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool isStandardLibraryMacro(std::string_view name) {
+    if (name.rfind("__GLIBCXX", 0) != 0 &&
+        name.rfind("_GLIBCXX_", 0) != 0) {
+        return false;
+    }
+    // bits/c++config.h include guards must not be predefined, otherwise the
+    // real config header is skipped on the first #include.
+    return !endsWith(name, "_H") && !endsWith(name, "_INCLUDED") &&
+           !endsWith(name, "_DEFINES");
+}
+
+std::string appendUniqueMacros(std::string base, std::string_view extra,
+                               bool standardLibrary = false) {
+    if (extra.empty()) return base;
+    std::unordered_set<std::string> names;
+    auto collect = [&](std::string_view text) {
+        std::istringstream stream{std::string(text)};
+        std::string line;
+        while (std::getline(stream, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("#define ", 0) != 0) continue;
+            std::size_t begin = 8;
+            std::size_t end = begin;
+            while (end < line.size() && line[end] != ' ' &&
+                   line[end] != '(' && line[end] != '\t') {
+                ++end;
+            }
+            if (end > begin) names.insert(line.substr(begin, end - begin));
+        }
+    };
+    collect(base);
+    std::istringstream stream{std::string(extra)};
+    std::string line;
+    bool appended = false;
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("#define ", 0) != 0) continue;
+        std::size_t begin = 8;
+        std::size_t end = begin;
+        while (end < line.size() && line[end] != ' ' &&
+               line[end] != '(' && line[end] != '\t') {
+            ++end;
+        }
+        if (end <= begin) continue;
+        const std::string name = line.substr(begin, end - begin);
+        if (standardLibrary && !isStandardLibraryMacro(name)) continue;
+        if (names.insert(name).second) {
+            if (!base.empty() && base.back() != '\n') base.push_back('\n');
+            base += line;
+            base.push_back('\n');
+            appended = true;
+        }
+    }
+    (void)appended;
+    return base;
 }
 
 } // namespace
@@ -83,13 +146,21 @@ std::string gccAbiFromTarget(std::string_view targetTriple) {
 
 GccProfile makeGccProfile(int major, std::string_view standard,
                           std::string version, std::string targetTriple,
-                          std::vector<std::filesystem::path> includeDirs) {
+                          std::vector<std::filesystem::path> includeDirs,
+                          std::string predefinedMacros,
+                          std::string standardLibraryMacros) {
     GccProfile profile;
     profile.major = (major == 13 || major == 14) ? major : 15;
     profile.standard = standard.empty() ? "c++20" : std::string(standard);
     profile.version = std::move(version);
     profile.targetTriple = std::move(targetTriple);
-    profile.predefinedMacrosText = profileTextFor(profile.major, profile.standard);
+    profile.standardLibraryMacrosText = std::move(standardLibraryMacros);
+    const std::string staticMacros(profileTextFor(profile.major, profile.standard));
+    profile.predefinedMacrosText =
+        predefinedMacros.empty() ? staticMacros : std::move(predefinedMacros);
+    profile.predefinedMacrosText = appendUniqueMacros(
+        std::move(profile.predefinedMacrosText), profile.standardLibraryMacrosText,
+        true);
     profile.includeDirs = std::move(includeDirs);
 
     if (profile.targetTriple.empty()) {

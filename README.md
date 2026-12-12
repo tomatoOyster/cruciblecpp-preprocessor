@@ -129,7 +129,9 @@ GCC 配置统一由 `GccProfile` 描述：
 - GCC 隐式系统 Include 路径
 - 标准库标识（当前为 libstdc++）
 
-`GccDiscovery` 从编译器的 `-v` 输出提取 target triple 和 Include 路径，`GccProfile` 负责组合静态 profile 与运行时发现结果。当前预定义宏数据面向 Windows x64 MinGW；Linux/macOS 需要后续生成对应数据表。
+`GccDiscovery` 从编译器的 `-v` 输出提取 target triple 和 Include 路径；`GccProfile` 通过 `g++ -dM -E` 采集真实编译器预定义宏，并通过 `bits/c++config.h` 采集 libstdc++ 特性宏。静态 profile 表保留为编译器不可用时的 fallback。标准库头文件的 include guard 宏会被过滤，避免预定义后反而跳过真正的配置头。
+
+当前只在 Windows x64 / MinGW GCC 15.2 上完成验证；GCC 13/14 的静态表和 target 映射已具备，Linux/macOS 需要在实际环境补跑。
 
 ### Include guard 快速路径
 

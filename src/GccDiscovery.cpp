@@ -121,8 +121,9 @@ std::vector<std::filesystem::path> findCompilerCandidates() {
     return unique;
 }
 
-std::string captureCompilerVerbose(const std::filesystem::path& compiler,
-                                   std::string& error) {
+std::string captureCompilerVerbose(
+    const std::filesystem::path& compiler, std::string& error,
+    const std::wstring& arguments = L"-std=c++20 -E -v -x c++ -") {
     wchar_t tempDir[MAX_PATH + 1];
     const DWORD tempDirLength =
         GetTempPathW(MAX_PATH + 1, tempDir);
@@ -158,8 +159,7 @@ std::string captureCompilerVerbose(const std::filesystem::path& compiler,
         return {};
     }
 
-    std::wstring command = L"\"" + compiler.wstring() +
-                           L"\" -std=c++20 -E -v -x c++ -";
+    std::wstring command = L"\"" + compiler.wstring() + L"\" " + arguments;
     std::vector<wchar_t> commandLine(command.begin(), command.end());
     commandLine.push_back(L'\0');
 
@@ -366,6 +366,23 @@ GccDiscovery discoverGcc(const std::filesystem::path& compiler) {
 
 std::vector<std::filesystem::path> gccCandidatesFromPath() {
     return findCompilerCandidates();
+}
+
+std::string queryPredefinedMacros(const std::filesystem::path& compiler,
+                                  std::string_view standard,
+                                  bool standardLibrary,
+                                  std::string& error) {
+    if (compiler.empty()) {
+        error = "compiler not found";
+        return {};
+    }
+    std::wstring arguments = L"-std=" + utf8ToWide(std::string(standard)) +
+                             L" -dM -E -x c++ ";
+    if (standardLibrary) {
+        arguments += L"-include bits/c++config.h ";
+    }
+    arguments += L"-";
+    return captureCompilerVerbose(compiler, error, arguments);
 }
 
 } // namespace crucible
