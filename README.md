@@ -116,6 +116,21 @@ GUI 已通过 manifest 固定为管理员权限启动。CLI 默认普通权限�
 - GUI 不发送使用统计、用户名、随机 ID、设备信息或反馈。
 - GUI 不再检查更新，也不包含自动更新器。
 
+### GccProfile 数据模型
+
+GCC 配置统一由 `GccProfile` 描述：
+
+- GCC 大版本和完整版本
+- target triple
+- platform / ABI
+- C++ 标准
+- 预定义宏表
+- `__has_builtin` / `__has_attribute` / `__has_cpp_attribute` / `__has_feature`
+- GCC 隐式系统 Include 路径
+- 标准库标识（当前为 libstdc++）
+
+`GccDiscovery` 从编译器的 `-v` 输出提取 target triple 和 Include 路径，`GccProfile` 负责组合静态 profile 与运行时发现结果。当前预定义宏数据面向 Windows x64 MinGW；Linux/macOS 需要后续生成对应数据表。
+
 ### Include guard 快速路径
 
 当前文件或 include 头文件符合标准 include guard 形状（文件开头 `#ifndef GUARD` / `#if !defined(GUARD)`，紧接着 `#define GUARD`，匹配的 `#endif` 封闭整个文件）时，首次解析会记录 guard 宏。

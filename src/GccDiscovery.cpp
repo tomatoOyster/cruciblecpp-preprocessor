@@ -285,6 +285,9 @@ static GccDiscovery discoverGccPath(const std::filesystem::path& compiler) {
             line.pop_back();
         }
         if (!inList) {
+            if (line.rfind("Target:", 0) == 0) {
+                result.targetTriple = trim(line.substr(7));
+            }
             if (line.find("gcc version ") != std::string::npos) {
                 result.version = trim(line.substr(
                     line.find("gcc version ") + std::strlen("gcc version ")));

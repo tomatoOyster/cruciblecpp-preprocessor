@@ -956,6 +956,8 @@ Preprocessor::Preprocessor(PreprocessorOptions options)
                                                  options_.systemDirs)),
       special_(std::make_unique<SpecialOperator>(diagnostics_)),
       writer_(std::make_unique<OutputWriter>(options_.lineMarkers)) {
+    profile_ = std::make_unique<GccProfile>(
+        makeGccProfile(options_.gccMajor, options_.standard));
     diagnostics_.setWarningsAsErrors(options_.warningsAsErrors);
     diagnostics_.setShowCaret(options_.showDiagnosticCaret);
     diagnostics_.setShowOption(options_.showDiagnosticOption);
@@ -973,6 +975,9 @@ Preprocessor::Preprocessor(PreprocessorOptions options)
         if (discovery.found) {
             compilerPath_ = pathToUtf8(discovery.compiler);
             compilerVersion_ = discovery.version;
+            profile_ = std::make_unique<GccProfile>(makeGccProfile(
+                options_.gccMajor, options_.standard, discovery.version,
+                discovery.targetTriple, discovery.includeDirs));
             if (options_.verbose) {
                 std::cerr << "cruciblecpp: GCC";
                 if (!discovery.version.empty()) {
@@ -981,7 +986,7 @@ Preprocessor::Preprocessor(PreprocessorOptions options)
                 std::cerr << " at " << pathToUtf8(discovery.compiler)
                           << '\n';
             }
-            for (const auto& dir : discovery.includeDirs) {
+            for (const auto& dir : profile_->includeDirs) {
                 if (options_.verbose) {
                     std::cerr << "cruciblecpp: include " << pathToUtf8(dir)
                               << '\n';
@@ -1016,6 +1021,10 @@ Preprocessor::Preprocessor(PreprocessorOptions options)
         options_.systemDirs = std::move(merged);
         includes_ = std::make_unique<IncludeHandler>(options_.includeDirs,
                                                      options_.systemDirs);
+    }
+
+    if (options_.verbose && profile_) {
+        std::cerr << "cruciblecpp: profile " << profile_->summary() << '\n';
     }
 
     expander_ = std::make_unique<MacroExpander>(*macros_, diagnostics_,
@@ -1157,42 +1166,8 @@ bool Preprocessor::loadGccProfile() {
         "__TIME__",       "__TIMESTAMP__",  "__COUNTER__",
         "__INCLUDE_LEVEL__", "__BASE_FILE__", "__cplusplus"};
 
-    const int version = stdVersionFor(options_.standard);
-    const bool gcc13 = options_.gccMajor == 13;
-    const bool gcc14 = options_.gccMajor == 14;
-    const char* profileText = nullptr;
-    if (gcc13) {
-        if (version == 201103) {
-            profileText = kGccProfileGcc13Cxx11Text;
-        } else if (version == 201402) {
-            profileText = kGccProfileGcc13Cxx14Text;
-        } else if (version == 201703) {
-            profileText = kGccProfileGcc13Cxx17Text;
-        } else {
-            profileText = kGccProfileGcc13Cxx20Text;
-        }
-    } else if (gcc14) {
-        if (version == 201103) {
-            profileText = kGccProfileGcc14Cxx11Text;
-        } else if (version == 201402) {
-            profileText = kGccProfileGcc14Cxx14Text;
-        } else if (version == 201703) {
-            profileText = kGccProfileGcc14Cxx17Text;
-        } else {
-            profileText = kGccProfileGcc14Cxx20Text;
-        }
-    } else {
-        if (version == 201103) {
-            profileText = kGccProfileCxx11Text;
-        } else if (version == 201402) {
-            profileText = kGccProfileCxx14Text;
-        } else if (version == 201703) {
-            profileText = kGccProfileCxx17Text;
-        } else {
-            profileText = kGccProfileCxx20Text;
-        }
-    }
-    std::istringstream stream(profileText);
+    const std::string_view profileText = profile_->predefinedMacrosText;
+    std::istringstream stream{std::string(profileText)};
     std::string line;
     bool ok = true;
     while (std::getline(stream, line)) {
@@ -1391,8 +1366,9 @@ int Preprocessor::run() {
     if (profileVersion != 201103 && profileVersion != 201402 &&
         profileVersion != 201703 && profileVersion != 202002) {
         diagnostics_.warning(
-            {}, "no hardcoded GCC 15.2 profile for " + options_.standard +
-                    "; using the C++20 profile",
+            {}, "no profile for " + options_.standard +
+                    "; using the C++20 profile for GCC " +
+                    std::to_string(profile_->major),
             "-Wcpp");
     }
 
@@ -2601,8 +2577,8 @@ bool Preprocessor::evaluateCondition(const std::vector<Token>& expression,
             std::size_t close = 0;
             if (parseCppAttributeName(definedProcessed, i + 1,
                                       attributeName, close)) {
-                const int value = gccCppAttributeValue(
-                    attributeName, options_.standard, options_.gccMajor);
+                const int value = profile_->cppAttributeValue(
+                    attributeName, options_.standard);
                 specialProcessed.push_back(
                     makeNumber(std::to_string(value), token.loc));
                 i = close + 1;
@@ -2647,15 +2623,15 @@ bool Preprocessor::evaluateCondition(const std::vector<Token>& expression,
                     }
                     int value = 0;
                     if (token.text == "__has_builtin") {
-                        value = gccBuiltinValue(argument, options_.gccMajor);
+                        value = profile_->builtinValue(argument);
                     } else if (token.text == "__has_attribute") {
-                        value = gccAttributeAvailable(argument, options_.gccMajor) ? 1 : 0;
+                        value = profile_->attributeAvailable(argument) ? 1 : 0;
                     } else if (token.text == "__has_feature" ||
                                token.text == "__has_extension") {
-                        value = gccFeatureAvailable(
+                        value = profile_->featureAvailable(
                                     argument,
                                     token.text == "__has_extension",
-                                    options_.standard, options_.gccMajor)
+                                    options_.standard)
                                     ? 1
                                     : 0;
                     }
@@ -2766,8 +2742,8 @@ bool Preprocessor::evaluateCondition(const std::vector<Token>& expression,
             std::string attributeName;
             std::size_t close = 0;
             if (parseCppAttributeName(expanded, i + 1, attributeName, close)) {
-                const int value = gccCppAttributeValue(
-                    attributeName, options_.standard, options_.gccMajor);
+                const int value = profile_->cppAttributeValue(
+                    attributeName, options_.standard);
                 postExpansion.push_back(
                     makeNumber(std::to_string(value), token.loc));
                 i = close + 1;
@@ -2807,15 +2783,15 @@ bool Preprocessor::evaluateCondition(const std::vector<Token>& expression,
                     }
                     int value = 0;
                     if (token.text == "__has_builtin") {
-                        value = gccBuiltinValue(argument, options_.gccMajor);
+                        value = profile_->builtinValue(argument);
                     } else if (token.text == "__has_attribute") {
-                        value = gccAttributeAvailable(argument, options_.gccMajor) ? 1 : 0;
+                        value = profile_->attributeAvailable(argument) ? 1 : 0;
                     } else if (token.text == "__has_feature" ||
                                token.text == "__has_extension") {
-                        value = gccFeatureAvailable(
+                        value = profile_->featureAvailable(
                                     argument,
                                     token.text == "__has_extension",
-                                    options_.standard, options_.gccMajor)
+                                    options_.standard)
                                     ? 1
                                     : 0;
                     }

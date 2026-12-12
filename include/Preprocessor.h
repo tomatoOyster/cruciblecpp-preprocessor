@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GccProfile.h"
 #include "MacroExpander.h"
 #include "PchCache.h"
 #include "Token.h"
@@ -226,6 +227,7 @@ private:
     std::unique_ptr<SpecialOperator> special_;
     std::unique_ptr<OutputWriter> writer_;
     std::unique_ptr<PchCache> pchCache_;
+    std::unique_ptr<GccProfile> profile_;
     std::string compilerPath_;
     std::string compilerVersion_;
 

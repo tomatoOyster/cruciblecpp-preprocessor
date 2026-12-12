@@ -10,6 +10,7 @@ struct GccDiscovery {
     bool found = false;
     std::filesystem::path compiler;
     std::string version;
+    std::string targetTriple;
     std::vector<std::filesystem::path> includeDirs;
     std::string error;
 };

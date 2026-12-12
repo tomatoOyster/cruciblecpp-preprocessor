@@ -43,6 +43,10 @@ if(GCC13_COMPILER AND GCC14_COMPILER AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/mult
     set_tests_properties(multi_gcc_matrix PROPERTIES TIMEOUT 300)
 endif()
 
+add_executable(gcc_profile_test test_gcc_profile_model.cpp)
+target_link_libraries(gcc_profile_test PRIVATE cpp_preproc)
+add_test(NAME gcc_profile COMMAND gcc_profile_test)
+
 add_compile_case(simple test_simple.cpp)
 add_compile_case(embed_base64 test_embed_base64.cpp)
 add_compile_case(include_comment test_include_comment.cpp)

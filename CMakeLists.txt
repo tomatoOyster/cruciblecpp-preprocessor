@@ -10,6 +10,7 @@ add_library(cpp_preproc STATIC
     src/Token.cpp
     src/Sha256.cpp
     src/GccHasTables.cpp
+    src/GccProfile.cpp
     src/Charset.cpp
     src/FileReader.cpp
     src/GccDiscovery.cpp
