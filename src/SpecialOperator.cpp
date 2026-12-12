@@ -230,7 +230,7 @@ std::optional<Token> SpecialOperator::paste(const Token& left,
     if (!pasted.has_value()) {
         diagnostics_.error(loc, "pasting \"" + left.text + "\" and \"" +
                                    right.text +
-                                   "\" does not form a valid token");
+                                   "\" does not give a valid preprocessing token");
         return std::nullopt;
     }
     pasted->leadingSpace = left.leadingSpace;

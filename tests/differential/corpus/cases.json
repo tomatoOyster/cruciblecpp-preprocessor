@@ -38,7 +38,10 @@
   {
     "name": "include_case",
     "file": "include_case.cpp",
-    "args": ["-I", "."]
+    "args": [
+      "-I",
+      "."
+    ]
   },
   {
     "name": "characters",
@@ -47,16 +50,91 @@
   {
     "name": "charset_exec",
     "file": "charset_exec.cpp",
-    "args": ["-fexec-charset=GBK"]
+    "args": [
+      "-fexec-charset=GBK"
+    ]
   },
   {
     "name": "trigraph",
     "file": "trigraph.cpp",
-    "args": ["-trigraphs"]
+    "args": [
+      "-trigraphs"
+    ]
   },
   {
     "name": "diagnostic_missing",
     "file": "diagnostic_missing.cpp",
     "expect_error": true
+  },
+  {
+    "name": "variadic",
+    "file": "variadic.cpp",
+    "std": "c++17"
+  },
+  {
+    "name": "va_opt",
+    "file": "va_opt.cpp",
+    "std": "c++20"
+  },
+  {
+    "name": "pound",
+    "file": "pound.cpp",
+    "std": "c++17"
+  },
+  {
+    "name": "hideset",
+    "file": "hideset.cpp",
+    "std": "c++17"
+  },
+  {
+    "name": "line",
+    "file": "line.cpp",
+    "std": "c++17"
+  },
+  {
+    "name": "ucn",
+    "file": "ucn.cpp",
+    "std": "c++17"
+  },
+  {
+    "name": "paste",
+    "file": "paste.cpp",
+    "std": "c++17",
+    "expect_error": true
+  },
+  {
+    "name": "pragma",
+    "file": "pragma.cpp",
+    "std": "c++17"
+  },
+  {
+    "name": "conditional",
+    "file": "conditional.cpp",
+    "std": "c++17"
+  },
+  {
+    "name": "include_next",
+    "file": "include_next.cpp",
+    "std": "c++17",
+    "args": [
+      "-I",
+      "next_b",
+      "-I",
+      "next_a"
+    ]
+  },
+  {
+    "name": "system_header",
+    "file": "system_header.cpp",
+    "std": "c++17",
+    "args": [
+      "-isystem",
+      "syswarn"
+    ]
+  },
+  {
+    "name": "embed_base64",
+    "file": "embed_base64.cpp",
+    "std": "c++20"
   }
 ]

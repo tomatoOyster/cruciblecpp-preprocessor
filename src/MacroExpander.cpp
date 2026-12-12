@@ -556,6 +556,8 @@ std::vector<Token> MacroExpander::processReplacement(
                 left.replacementOperator = false;
                 traceStep("paste", pasteBefore, left.token.text);
             } else {
+                diagnostics_.note(macro.definitionLoc,
+                                  "in definition of macro '" + macro.name + "'");
                 traceStep("paste", pasteBefore,
                           left.token.text + right.token.text);
                 combined.push_back(std::move(right));

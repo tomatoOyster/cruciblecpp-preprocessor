@@ -133,6 +133,23 @@ GCC 配置统一由 `GccProfile` 描述：
 
 当前只在 Windows x64 / MinGW GCC 15.2 上完成验证；GCC 13/14 的静态表和 target 映射已具备，Linux/macOS 需要在实际环境补跑。
 
+### 语义差分覆盖
+
+`tests/differential/corpus` 现在覆盖：
+
+- 可变参数、`__VA_OPT__`、placemarker、递归宏 hide set
+- `#` / `##` 边界和宏定义位置 note
+- `_Pragma` / `#pragma GCC`
+- `#include_next`
+- `#embed` / `__has_embed`
+- `#line` / `__FILE__` / `__LINE__`
+- 三字符组
+- UCN、原始字符串、字符集
+- 条件表达式整数语义
+- 系统头 `#warning` 与普通 warning 抑制
+
+每组用例同时对照 GCC 输出、编译 `.i`，并纳入差分回归。
+
 ### Include guard 快速路径
 
 当前文件或 include 头文件符合标准 include guard 形状（文件开头 `#ifndef GUARD` / `#if !defined(GUARD)`，紧接着 `#define GUARD`，匹配的 `#endif` 封闭整个文件）时，首次解析会记录 guard 宏。

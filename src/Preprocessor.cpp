@@ -2040,8 +2040,15 @@ bool Preprocessor::processDirective(const std::vector<Token>& inputLine,
         diagnostics_.error(line.size() > 1 ? line[1].loc : loc,
                            "#error " + joinTokens(line, 2));
     } else if (directive == "warning") {
+        // GCC honors #warning even inside a system header; only ordinary
+        // diagnostics are suppressed there.
+        const bool savedSystemHeader = currentSystemHeader_;
+        currentSystemHeader_ = false;
+        diagnostics_.setSystemHeader(false);
         diagnostics_.warning(line.size() > 1 ? line[1].loc : loc,
                              "#warning " + joinTokens(line, 2), "-Wcpp");
+        currentSystemHeader_ = savedSystemHeader;
+        diagnostics_.setSystemHeader(savedSystemHeader);
         const auto pedantic =
             options_.diagnosticStates.find("-Wpedantic");
         if (stdVersionFor(options_.standard) < 202302 &&
