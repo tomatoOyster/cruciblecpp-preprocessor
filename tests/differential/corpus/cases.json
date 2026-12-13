@@ -136,5 +136,20 @@
     "name": "embed_base64",
     "file": "embed_base64.cpp",
     "std": "c++20"
+  },
+  {
+    "name": "embed_binary",
+    "file": "embed_binary.cpp",
+    "std": "c++20"
+  },
+  {
+    "name": "profile_cxx23",
+    "file": "profile.cpp",
+    "std": "c++23"
+  },
+  {
+    "name": "profile_cxx26",
+    "file": "profile.cpp",
+    "std": "c++26"
   }
 ]

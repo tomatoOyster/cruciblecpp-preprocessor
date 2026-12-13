@@ -11,6 +11,16 @@ int main() {
         assert(profile.abi == "mingw64");
         assert(profile.standardLibrary == "libstdc++");
     }
+    for (std::string standard : {"c++11", "c++14", "c++17", "c++20",
+                                  "c++23", "c++26"}) {
+        const auto profile = crucible::makeGccProfile(
+            15, standard, "15.2.0", "x86_64-w64-mingw32");
+        assert(profile.standard == standard);
+        assert(!profile.predefinedMacrosText.empty());
+    }
+    assert(crucible::makeGccProfile(15, "c++2b", "", "").standard == "c++23");
+    assert(crucible::makeGccProfile(15, "c++2c", "", "").standard == "c++26");
+
     const auto runtime = crucible::makeGccProfile(
         15, "c++20", "15.2.0", "x86_64-w64-mingw32", {},
         "#define __GNUC__ 15\n#define __GNUC_MINOR__ 2\n",

@@ -124,16 +124,40 @@ std::vector<std::filesystem::path> findCompilerCandidates() {
 std::string captureCompilerVerbose(
     const std::filesystem::path& compiler, std::string& error,
     const std::wstring& arguments = L"-std=c++20 -E -v -x c++ -") {
-    wchar_t tempDir[MAX_PATH + 1];
+    std::filesystem::path tempDir;
+    wchar_t tempDirBuffer[MAX_PATH + 1];
     const DWORD tempDirLength =
-        GetTempPathW(MAX_PATH + 1, tempDir);
-    if (tempDirLength == 0 || tempDirLength > MAX_PATH) {
-        error = "GetTempPath failed";
-        return {};
+        GetTempPathW(MAX_PATH + 1, tempDirBuffer);
+    if (tempDirLength > 0 && tempDirLength <= MAX_PATH) {
+        tempDir = std::filesystem::path(std::wstring(tempDirBuffer, tempDirLength));
     }
+
+    std::vector<std::filesystem::path> candidates;
+    std::error_code tempError;
+    auto addCandidate = [&](const std::filesystem::path& dir) {
+        std::error_code ec;
+        if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
+            const auto normalized = std::filesystem::weakly_canonical(dir, ec);
+            const auto value = ec ? dir.lexically_normal() : normalized;
+            for (const auto& existing : candidates) {
+                if (existing == value) return;
+            }
+            candidates.push_back(value);
+        }
+    };
+    addCandidate(tempDir);
+    addCandidate(std::filesystem::current_path(tempError));
+
     wchar_t tempFile[MAX_PATH + 1];
-    if (GetTempFileNameW(tempDir, L"ccp", 0, tempFile) == 0) {
-        error = "GetTempFileName failed";
+    bool haveTempFile = false;
+    for (const auto& dir : candidates) {
+        if (GetTempFileNameW(dir.c_str(), L"ccp", 0, tempFile) != 0) {
+            haveTempFile = true;
+            break;
+        }
+    }
+    if (!haveTempFile) {
+        error = "could not create a compiler output file";
         return {};
     }
 

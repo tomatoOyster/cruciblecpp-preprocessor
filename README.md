@@ -11,7 +11,7 @@
 <p align="center">
   <img alt="Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-073b3a.svg">
   <img alt="GCC 13 / 14 / 15" src="https://img.shields.io/badge/GCC-13%20%7C%2014%20%7C%2015-073b3a.svg">
-  <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-073b3a.svg">
+  <img alt="C++11 to C++26" src="https://img.shields.io/badge/C%2B%2B-11%E2%80%9326-073b3a.svg">
   <img alt="No runtime dependencies" src="https://img.shields.io/badge/dependencies-0-073b3a.svg">
 </p>
 
@@ -29,7 +29,7 @@
 
 两个前端共用同一套 `cpp_preproc` 核心，输出和诊断语义一致。兼容矩阵锁定为：
 
-> **Windows x64 + MinGW-w64 UCRT64 + GCC 15.2.0 + GCC 13/14/15 的 C++11 / C++14 / C++17 / C++20**
+> **Windows x64 + MinGW-w64 UCRT64 + GCC 13.1 / 14.3 / 15.2 + C++11 / C++14 / C++17 / C++20 / C++23 / C++26**
 
 它读取一个源文件，完成翻译阶段 1–4（文件读取、续行、预处理 token 化、预处理指令与宏展开），输出可交给该 GCC 继续编译的 `.i` 文本。
 
@@ -72,7 +72,7 @@ cruciblecpp-gui.exe            原生 Win32 GUI
 
 - 选择源文件和输出 `.i`，两者必须显式选择；为空时点击“预处理”会提示“请先选择目录”。
 - 自动检测 PATH 中的 GCC，也可以手动指定 `g++.exe`。
-- 选择 C++11 / C++14 / C++17 / C++20。
+- 选择 C++11 / C++14 / C++17 / C++20 / C++23 / C++26。
 - 在工作线程中执行预处理，不阻塞界面；支持取消。
 - 只读输出查看器，显示 `.i` 内容和结构化诊断。
 - 选项对话框：
@@ -131,7 +131,7 @@ GCC 配置统一由 `GccProfile` 描述：
 
 `GccDiscovery` 从编译器的 `-v` 输出提取 target triple 和 Include 路径；`GccProfile` 通过 `g++ -dM -E` 采集真实编译器预定义宏，并通过 `bits/c++config.h` 采集 libstdc++ 特性宏。静态 profile 表保留为编译器不可用时的 fallback。标准库头文件的 include guard 宏会被过滤，避免预定义后反而跳过真正的配置头。
 
-当前只在 Windows x64 / MinGW GCC 15.2 上完成验证；GCC 13/14 的静态表和 target 映射已具备，Linux/macOS 需要在实际环境补跑。
+当前已在 Windows x64 / MinGW GCC 13.1、14.3、15.2 上完成验证；三个版本的 C++11 / C++14 / C++17 / C++20 / C++23 / C++26 profile 都有静态数据，并优先使用运行时 `-dM` 宏。Linux/macOS 需要在实际环境补跑。
 
 ### 语义差分覆盖
 
@@ -320,9 +320,9 @@ CLI：
 - 尖括号头：`-I` → `-isystem` → PATH 中 GCC 的 include 目录；**不搜索当前文件目录**。
 - 启动时从 `PATH` 查找 `g++.exe` / `gcc.exe` / `c++.exe`，执行 `g++ -E -v` 获取其隐式 include 搜索列表；不需要手动传 `-isystem`。
 - `-nostdinc` 可关闭自动发现；显式 `-I` / `-isystem` 仍然有效。
-- 硬编码 GCC 15.2 的 GCC 13/14/15 的 C++11 / C++14 / C++17 / C++20 预定义宏 profile；include 路径在运行时查询，宏 profile 不查询。
+- GCC 13/14/15 的 C++11 / C++14 / C++17 / C++20 / C++23 / C++26 静态 profile；include 路径和真实预定义宏在运行时查询。
 - CMake 仍可把 `CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES` 作为 `-isystem` 显式传入；现在这是可选的。
-- 只针对 Windows x64 + MinGW-w64 UCRT64 + GCC 15.2.0 + C++20；不支持其他 ABI/GCC 版本/Linux/MSVC/Clang。
+- 当前验证范围为 Windows x64 + MinGW-w64 UCRT64 + GCC 13.1/14.3/15.2 + C++11 到 C++26；不支持 MSVC/Clang，Linux/macOS 尚未实机验证。
 - 提供 CMake/Ninja 可用的 depfile（`-MD/-MF/-MT`）。
 
 项目不依赖第三方库，核心代码只在标准库之上实现（`GccProfileData.inc` 是从 GCC 15.2 生成并硬编码的数据）。
@@ -354,7 +354,7 @@ CLI：
   - C++23 的 `#elifdef`、`#elifndef`、`#warning`（作为扩展也可在较早标准下使用）；
   - `defined`、`__has_include`、`__has_include_next`、`__has_cpp_attribute`；
   - `__has_builtin`、`__has_attribute`、`__has_feature`、`__has_extension`（GCC profile 兼容集合）；
-  - 硬编码 GCC 15.2 预定义宏（`__GNUC__`、`_WIN32`、`__x86_64__`、`__SIZEOF_*`、`__cpp_*` 等）；
+  - GCC 13/14/15 预定义宏（`__GNUC__`、`_WIN32`、`__x86_64__`、`__SIZEOF_*`、`__cpp_*` 等），优先从运行时 `-dM -E` 采集；
   - 整数常量、优先级、短路求值、除零诊断；
   - `#if` 字符常量：普通、`L`、`u`、`U`、`u8`，多字符常量、UTF-8 源码字符、`\x`/`\ooo`/UCN；行为对齐 GCC 15.2 / Windows x64。
   - `-trigraphs`：可选的 GCC 9 个 trigraph 序列翻译。
@@ -415,6 +415,9 @@ cruciblecpp-preprocessor/
 │   ├── Charset.cpp
 │   ├── FileReader.cpp
 │   ├── GccDiscovery.cpp
+│   ├── GccProfile.cpp
+│   ├── GccProfileDataGcc13.inc
+│   ├── GccProfileDataGcc14.inc
 │   ├── Sha256.cpp
 │   ├── PchCache.cpp
 │   ├── GccHasTables.cpp
@@ -437,6 +440,7 @@ cruciblecpp-preprocessor/
 │   │   └── sub.h
 │   ├── test_pound_ops.cpp
 │   ├── test_gcc_profile.cpp
+│   ├── test_gcc_profile_model.cpp
 │   ├── test_character_constants.cpp
 │   ├── test_charset_latin1.cpp
 │   ├── test_charset_gbk.cpp
@@ -491,9 +495,11 @@ g++ -std=c++20 -Wall -Wextra -Iinclude `
 
 `-lshell32` 仅 Windows 需要，用于读取 Unicode 命令行参数。
 
-### GCC 15.2 profile
+### GCC profile 数据
 
-`src/GccProfileData.inc` 是从 MinGW GCC 15.2 生成的 GCC 13/14/15 的 C++11 / C++14 / C++17 / C++20 预定义宏 profile。换 GCC 版本或目标标准时需要重新生成：
+`src/GccProfileData.inc` 是从 MinGW GCC 15.2 生成的 C++11 到 C++26 预定义宏表；`GccProfileDataGcc13.inc` / `GccProfileDataGcc14.inc` 分别来自 GCC 13.1 / 14.3。运行时优先执行 `g++ -std=<standard> -dM -E` 获取真实宏，静态表用于编译器不可用时的 fallback。
+
+重新生成：
 
 ```powershell
 .\tools\generate_gcc_profile.ps1

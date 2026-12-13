@@ -23,7 +23,7 @@ unsigned standardMask(std::string_view standard) {
     if (standard == "c++17") {
         return 1u;
     }
-    if (standard == "c++23") {
+    if (standard == "c++23" || standard == "c++26") {
         return 4u;
     }
     return 2u;

@@ -481,7 +481,7 @@ bool parseEmbedSpec(const std::vector<Token>& tokens, std::size_t index,
                 !parseLimitNumber(argument[0].text, spec.limit)) {
                 return false;
             }
-        } else if (name == "gnu::offset" || name == "offset") {
+        } else if (name == "gnu::offset") {
             if (argument.size() != 1 || argument[0].kind != TokenKind::PPNumber ||
                 !parseLimitNumber(argument[0].text, spec.offset)) {
                 return false;
@@ -1375,7 +1375,8 @@ int Preprocessor::run() {
 
     const int profileVersion = stdVersionFor(options_.standard);
     if (profileVersion != 201103 && profileVersion != 201402 &&
-        profileVersion != 201703 && profileVersion != 202002) {
+        profileVersion != 201703 && profileVersion != 202002 &&
+        profileVersion != 202302 && profileVersion != 202400) {
         diagnostics_.warning(
             {}, "no profile for " + options_.standard +
                     "; using the C++20 profile for GCC " +

@@ -1,9 +1,9 @@
-# Windows UCRT64 GCC 15.2 预处理器：目标、现状与剩余差距
+# Windows UCRT64 GCC 预处理器：目标、现状与剩余差距
 
 > 当前工程：[cruciblecpp-preprocessor/](cruciblecpp-preprocessor/)  
-> 当前版本：**V2.1.0**
+> 当前版本：**V3.1.4**
 >
-> 兼容矩阵：**Windows x64 + MinGW-w64 UCRT64 + GCC 15.2.0 + C++11 / C++14 / C++17 / C++20**
+> 兼容矩阵：**Windows x64 + MinGW-w64 UCRT64 + GCC 13.1 / 14.3 / 15.2 + C++11 / C++14 / C++17 / C++20 / C++23 / C++26**
 
 ---
 
@@ -13,10 +13,10 @@
 
 - 支持 `#include "..."` 和 `#include <...>`；
 - 从 `PATH` 查找 GCC 并自动读取其隐式 include 搜索列表；用户或 CMake 仍可显式传 `-I` / `-isystem`；
-- 兼容 GCC 15.2 的预定义宏、pragmas、`__has_*`；
+- 兼容 GCC 13/14/15 的预定义宏、pragmas、`__has_*`；
 - 输出 GCC 可直接编译的 `.i`；
 - 接入 CMake/Ninja 的 depfile；
-- 只保证 Windows x64 + UCRT64 GCC 15.2.0 + C++20。
+- 当前保证 Windows x64 + UCRT64 GCC 13.1 / 14.3 / 15.2 + C++11 到 C++26。
 
 明确不保证：
 
@@ -36,11 +36,11 @@
 |---|---|---|
 | `""` / `<>` include | 都已支持；`<>` 不查当前目录 | 90% |
 | 搜索路径 | `-I` / `-isystem` + PATH 中 GCC 自动发现 | 95% |
-| GCC 15.2 预定义宏 | 硬编码 profile | 90% |
+| GCC 13/14/15 预定义宏 | 运行时 `-dM` + 静态 profile fallback | 95% |
 | `__has_include` | quote/angle 都支持；宏展开后二次处理 | 90% |
 | `#if` 字符常量 | 普通/多字符/L/u/U/u8/UCN，按 GCC 15.2 Windows x64 | 90% |
 | charset | `-finput-charset` / `-fexec-charset` / `-funsigned-char` | 85% |
-| `__has_builtin` / `__has_attribute` | GCC 15.2 源码 + 编译器生成的完整表 | 100% |
+| `__has_builtin` / `__has_attribute` | GCC 13/14/15 各自的完整表 | 100% |
 | `__has_cpp_attribute` | 标准属性 + `gnu::` 完整表 | 100% |
 | pragma | `once`、`push/pop`、`message`、`system_header`、未知透传 | 70%–80% |
 | 标准库头 | `<vector>`、`<string>`、`<iostream>`、`<filesystem>`、`<chrono>` 等已验证 | 85% |
@@ -49,9 +49,9 @@
 | PCH 二进制 | 不解析 GCC `.gch` 内容 | 0%（有意不实现） |
 | 行号/诊断 | splice 物理行映射、源码行/caret、include trace、warning 选项 | 95% |
 | header-name 词法 | 直接 quote/angle；反斜杠/`//` 已支持并有测试 | 90% |
-| 真实项目 corpus | 只有小型标准头测试 | 30% |
+| 真实项目 corpus | fmt/spdlog/nlohmann/Eigen/httplib/toml++，GCC 13/14/15 全通过 | 85% |
 | fuzz / 资源上限 / 安全 | 基础限制，无 fuzz | 30% |
-| CI / 发布 / 许可证 | GitHub Release、exe/zip、LICENSE、CHANGELOG 已具备；CI 未完成 | 60% |
+| CI / 发布 / 许可证 | GitHub Release、exe/zip、LICENSE、CHANGELOG 已具备；Windows CMake/CTest 73 项全通过 | 75% |
 
 综合：**约 85%** 完成“Windows UCRT64 GCC 15.2 受控项目”的生产目标。
 
@@ -73,22 +73,24 @@
   - 注释夹在 `#include` 与 header name 之间仍是边界；
 - depfile 记录 quote/angle 头，也记录 `__has_include` / `__has_include_next` 探测到的头。
 
-### 2.2 GCC 15.2 profile
+### 2.2 GCC profile
 
-- `src/GccProfileData.inc` 硬编码；
-- `__GNUC__`、`_WIN32`、`__MINGW64__`、`__x86_64__`、`__SIZEOF_*`、`__FLT_*`、`__cpp_*` 等；
+- `GccProfile` 统一描述版本、target triple、platform、ABI、标准库、预定义宏、`__has_*` 和隐式 Include；
+- 运行时优先执行 `g++ -std=<standard> -dM -E` 采集真实预定义宏；
+- 通过 `bits/c++config.h` 采集 libstdc++ 特性宏，并过滤 include guard；
+- 静态表覆盖 GCC 13.1 / 14.3 / 15.2 的 C++11 到 C++26，用于编译器不可用时 fallback；
 - `__cplusplus` 由 `-std` 控制；
 - `-D` 可覆盖 profile 宏；源码级重定义报错；
-- `tools/generate_gcc_profile.ps1` 可重新生成。
+- `tools/generate_gcc_profile.ps1` 和 `tools/generate_gcc_version_profiles.ps1` 可重新生成。
 
 ### 2.3 `__has_*`
 
 - `__has_include` / `__has_include_next`；
-- `__has_builtin` 完整 GCC 15.2 builtin/type-trait 表；
-- `__has_attribute` 完整 GCC 15.2 attribute 表；
+- `__has_builtin` 完整 GCC 13/14/15 builtin/type-trait 表；
+- `__has_attribute` 完整 GCC 13/14/15 attribute 表；
 - `__has_cpp_attribute` 完整标准属性 + `gnu::` 表；
-- `__has_feature` / `__has_extension` 完整 C++20 语言特性表；
-- `#ifdef __has_builtin` 等与 GCC 15.2 对齐；
+- `__has_feature` / `__has_extension` 完整 C++11 到 C++26 语言特性表；
+- `#ifdef __has_builtin` 等与 GCC 13/14/15 对齐；
 - 宏展开产生的 `__has_*` 会二次求值（libstdc++ 的 `_GLIBCXX_HAS_BUILTIN` 链依赖这个）。
 
 ### 2.4 pragma
@@ -182,7 +184,7 @@
 
 - 已由 GCC 15.2 源码 + 编译器查询生成完整表；
 - 作用域属性（`gnu::always_inline`）已支持；
-- 表与 GCC 15.2 绑定，换版本需用 `tools/generate_gcc_has_data.py` 重新生成。
+- 表按 GCC 13/14/15 分别生成，换版本需重新生成。
 
 ### 4.4 pragma 长尾
 
@@ -258,7 +260,7 @@
 - [x] `<>` 不搜索当前目录。
 - [x] `__has_include(<...>)` 可用。
 - [x] 标准库头（主要集合）预处理 + GCC 编译。
-- [x] GCC 15.2 宏 profile。
+- [x] GCC 13/14/15 宏 profile 与 C++23/26 数据。
 - [x] 常用 `__has_builtin`/`__has_attribute`。
 - [x] `#pragma GCC system_header` 不污染 `.i`。
 - [x] CMake depfile + Ninja 增量。

@@ -23,6 +23,16 @@ std::string lowerAscii(std::string value) {
     return value;
 }
 
+std::string normalizeStandard(std::string standard) {
+    if (standard == "c++0x") return "c++11";
+    if (standard == "c++1y") return "c++14";
+    if (standard == "c++1z") return "c++17";
+    if (standard == "c++2a") return "c++20";
+    if (standard == "c++2b") return "c++23";
+    if (standard == "c++2c") return "c++26";
+    return standard;
+}
+
 std::string_view profileTextFor(int major, std::string_view standard) {
     const bool cxx11 = standard == "c++11";
     const bool cxx14 = standard == "c++14";
@@ -31,17 +41,23 @@ std::string_view profileTextFor(int major, std::string_view standard) {
         if (cxx11) return kGccProfileGcc13Cxx11Text;
         if (cxx14) return kGccProfileGcc13Cxx14Text;
         if (cxx17) return kGccProfileGcc13Cxx17Text;
+        if (standard == "c++23") return kGccProfileGcc13Cxx23Text;
+        if (standard == "c++26") return kGccProfileGcc13Cxx26Text;
         return kGccProfileGcc13Cxx20Text;
     }
     if (major == 14) {
         if (cxx11) return kGccProfileGcc14Cxx11Text;
         if (cxx14) return kGccProfileGcc14Cxx14Text;
         if (cxx17) return kGccProfileGcc14Cxx17Text;
+        if (standard == "c++23") return kGccProfileGcc14Cxx23Text;
+        if (standard == "c++26") return kGccProfileGcc14Cxx26Text;
         return kGccProfileGcc14Cxx20Text;
     }
     if (cxx11) return kGccProfileCxx11Text;
     if (cxx14) return kGccProfileCxx14Text;
     if (cxx17) return kGccProfileCxx17Text;
+    if (standard == "c++23") return kGccProfileCxx23Text;
+    if (standard == "c++26") return kGccProfileCxx26Text;
     return kGccProfileCxx20Text;
 }
 
@@ -151,7 +167,8 @@ GccProfile makeGccProfile(int major, std::string_view standard,
                           std::string standardLibraryMacros) {
     GccProfile profile;
     profile.major = (major == 13 || major == 14) ? major : 15;
-    profile.standard = standard.empty() ? "c++20" : std::string(standard);
+    profile.standard =
+        normalizeStandard(standard.empty() ? "c++20" : std::string(standard));
     profile.version = std::move(version);
     profile.targetTriple = std::move(targetTriple);
     profile.standardLibraryMacrosText = std::move(standardLibraryMacros);

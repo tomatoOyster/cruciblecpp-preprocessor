@@ -70,7 +70,8 @@ if(NOT cache_artifacts OR NOT cache_manifests OR NOT cache_deps OR
 endif()
 file(READ "${cache_deps}" dependency)
 string(REPLACE "\\" "/" work_fs "${work}")
-if(NOT dependency MATCHES "${work_fs}/pch\\.h" OR
+string(FIND "${dependency}" "${work_fs}/pch.h" pch_pos)
+if(pch_pos EQUAL -1 OR
    NOT dependency MATCHES "g\\+\\+\\.exe" OR
    NOT dependency MATCHES "\\.options" OR
    NOT dependency MATCHES "\\.meta")

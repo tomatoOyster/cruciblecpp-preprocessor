@@ -761,7 +761,9 @@ int main(int argc, char** argv) {
         const int major = majorVersion(discovery.version);
         if (!supportedMajor(major)) {
             std::cerr << "error: unsupported GCC version '"
-                      << discovery.version << "' (expected 13, 14, or 15)\n";
+                      << discovery.version << "' (expected 13, 14, or 15)"
+                      << (discovery.error.empty() ? "" : " [" + discovery.error + "]")
+                      << '\n';
             return 1;
         }
         if (!requestedGccVersion.empty() &&

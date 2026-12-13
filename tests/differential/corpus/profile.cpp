@@ -10,6 +10,9 @@ static_assert(__cpp_inline_variables == 201606L, "C++17 inline variables");
 #elif __cplusplus == 202002L
 static_assert(__cpp_constexpr == 202002L, "C++20 constexpr");
 static_assert(__cpp_concepts == 202002L, "C++20 concepts");
+#elif __cplusplus == 202100L || __cplusplus == 202302L || __cplusplus == 202400L
+static_assert(__cpp_constexpr >= 202211L, "C++23 constexpr");
+static_assert(__cpp_concepts >= 202002L, "C++23 concepts");
 #else
 #error unexpected __cplusplus
 #endif

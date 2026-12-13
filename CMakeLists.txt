@@ -62,6 +62,10 @@ if(WIN32)
         advapi32
         Threads::Threads
     )
+    if(MINGW)
+        # wWinMain is the entry point; MinGW needs -municode for the GUI link.
+        target_link_options(cruciblecpp-gui PRIVATE -municode)
+    endif()
     target_compile_definitions(cruciblecpp-gui PRIVATE
         UNICODE
         _UNICODE

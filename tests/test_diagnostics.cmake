@@ -102,8 +102,8 @@ execute_process(
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "system header preprocessing failed:\n${error}")
 endif()
-if(error MATCHES "system header warning")
-    message(FATAL_ERROR "system-header warning was not suppressed:\n${error}")
+if(NOT error MATCHES "warning: #warning system header warning")
+    message(FATAL_ERROR "system-header #warning was not emitted:\n${error}")
 endif()
 
 execute_process(
@@ -125,8 +125,8 @@ execute_process(
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "pragma system header failed:\n${error}")
 endif()
-if(error MATCHES "pragma system header warning")
-    message(FATAL_ERROR "pragma system_header did not suppress:\n${error}")
+if(NOT error MATCHES "warning: #warning pragma system header warning")
+    message(FATAL_ERROR "pragma system_header #warning was not emitted:\n${error}")
 endif()
 
 # Command-line warning control for #warning.
