@@ -29,10 +29,35 @@ bool isRegularFile(const std::filesystem::path& path) {
 
 IncludeHandler::IncludeHandler(std::vector<std::filesystem::path> userDirs,
                                std::vector<std::filesystem::path> systemDirs)
-    : userDirs_(std::move(userDirs)), systemDirs_(std::move(systemDirs)) {}
+    : userDirs_(std::move(userDirs)), systemDirs_(std::move(systemDirs)) {
+    searchDirs_.reserve(userDirs_.size() + systemDirs_.size());
+    searchDirs_.insert(searchDirs_.end(), userDirs_.begin(), userDirs_.end());
+    searchDirs_.insert(searchDirs_.end(), systemDirs_.begin(),
+                       systemDirs_.end());
+    searchDirKeys_.reserve(searchDirs_.size());
+    for (const auto& dir : searchDirs_) {
+        searchDirKeys_.push_back(canonicalKey(dir));
+    }
+    systemDirKeys_.reserve(systemDirs_.size());
+    for (const auto& dir : systemDirs_) {
+        systemDirKeys_.push_back(canonicalKey(dir));
+    }
+}
 
 std::string IncludeHandler::canonicalKey(
     const std::filesystem::path& path) const {
+    std::string raw = pathToUtf8(path.lexically_normal());
+#ifdef _WIN32
+    std::transform(raw.begin(), raw.end(), raw.begin(),
+                   [](unsigned char c) {
+                       return static_cast<char>(std::tolower(c));
+                   });
+#endif
+    const auto cached = canonicalCache_.find(raw);
+    if (cached != canonicalCache_.end()) {
+        return cached->second;
+    }
+
     std::error_code ec;
     std::filesystem::path canonical =
         std::filesystem::weakly_canonical(path, ec);
@@ -45,6 +70,7 @@ std::string IncludeHandler::canonicalKey(
         return static_cast<char>(std::tolower(c));
     });
 #endif
+    canonicalCache_.emplace(std::move(raw), key);
     return key;
 }
 
@@ -52,9 +78,30 @@ std::optional<std::filesystem::path> IncludeHandler::resolve(
     std::string_view name, bool angled,
     const std::filesystem::path& currentFile, bool includeNext) const {
     const std::filesystem::path requested = pathFromUtf8(name);
+
+    std::string resolveKey;
+    resolveKey.reserve(name.size() + 64);
+    resolveKey += angled ? 'a' : 'q';
+    resolveKey += includeNext ? 'n' : 'd';
+    if (!currentFile.empty()) {
+        resolveKey += canonicalKey(currentFile);
+    }
+    resolveKey += '\x1f';
+    resolveKey.append(name.data(), name.size());
+    const auto cached = resolveCache_.find(resolveKey);
+    if (cached != resolveCache_.end()) {
+        return cached->second;
+    }
+
+    auto remember = [&](std::filesystem::path path)
+        -> std::optional<std::filesystem::path> {
+        resolveCache_.emplace(resolveKey, path);
+        return path;
+    };
+
     if (requested.is_absolute()) {
         if (isRegularFile(requested)) {
-            return requested;
+            return remember(std::move(requested));
         }
         return std::nullopt;
     }
@@ -66,7 +113,7 @@ std::optional<std::filesystem::path> IncludeHandler::resolve(
         }
         const std::filesystem::path candidate = dir / requested;
         if (isRegularFile(candidate)) {
-            return candidate;
+            return remember(std::move(candidate));
         }
         return std::nullopt;
     };
@@ -83,11 +130,6 @@ std::optional<std::filesystem::path> IncludeHandler::resolve(
     // For #include_next, skip search directories up to and including the
     // directory that contains the current file, when it can be located.
     std::size_t startIndex = 0;
-    std::vector<std::filesystem::path> searchDirs;
-    searchDirs.reserve(userDirs_.size() + systemDirs_.size());
-    searchDirs.insert(searchDirs.end(), userDirs_.begin(), userDirs_.end());
-    searchDirs.insert(searchDirs.end(), systemDirs_.begin(), systemDirs_.end());
-
     if (includeNext) {
         const std::string currentKey =
             currentFile.empty()
@@ -95,17 +137,17 @@ std::optional<std::filesystem::path> IncludeHandler::resolve(
                 : canonicalKey(currentFile.parent_path().empty()
                                    ? std::filesystem::path(".")
                                    : currentFile.parent_path());
-        for (std::size_t i = 0; i < searchDirs.size(); ++i) {
+        for (std::size_t i = 0; i < searchDirs_.size(); ++i) {
             if (!currentKey.empty() &&
-                canonicalKey(searchDirs[i]) == currentKey) {
+                searchDirKeys_[i] == currentKey) {
                 startIndex = i + 1;
                 break;
             }
         }
     }
 
-    for (std::size_t i = startIndex; i < searchDirs.size(); ++i) {
-        if (auto found = checkDir(searchDirs[i])) {
+    for (std::size_t i = startIndex; i < searchDirs_.size(); ++i) {
+        if (auto found = checkDir(searchDirs_[i])) {
             return found;
         }
     }
@@ -119,34 +161,14 @@ bool IncludeHandler::exists(std::string_view name, bool angled,
 }
 
 bool IncludeHandler::isSystemPath(const std::filesystem::path& path) const {
-    std::error_code ec;
-    const std::filesystem::path candidate =
-        std::filesystem::absolute(path, ec).lexically_normal();
-    for (const auto& directory : systemDirs_) {
-        const std::filesystem::path base =
-            std::filesystem::absolute(directory, ec).lexically_normal();
-        auto it = base.begin();
-        auto jt = candidate.begin();
-        for (; it != base.end() && jt != candidate.end(); ++it, ++jt) {
-#ifdef _WIN32
-            std::string left = pathToUtf8(*it);
-            std::string right = pathToUtf8(*jt);
-            std::transform(left.begin(), left.end(), left.begin(),
-                           [](unsigned char c) {
-                               return static_cast<char>(std::tolower(c));
-                           });
-            std::transform(right.begin(), right.end(), right.begin(),
-                           [](unsigned char c) {
-                               return static_cast<char>(std::tolower(c));
-                           });
-            if (left != right) {
-#else
-            if (*it != *jt) {
-#endif
-                break;
-            }
+    const std::string candidate = canonicalKey(path);
+    for (const auto& base : systemDirKeys_) {
+        if (base.empty() || candidate.size() < base.size() ||
+            candidate.compare(0, base.size(), base) != 0) {
+            continue;
         }
-        if (it == base.end()) {
+        if (candidate.size() == base.size() ||
+            candidate[base.size()] == '/' || candidate[base.size()] == '\\') {
             return true;
         }
     }
@@ -189,10 +211,6 @@ std::optional<std::filesystem::path> IncludeHandler::findPrecompiledHeader(
     }
 
     std::size_t startIndex = 0;
-    std::vector<std::filesystem::path> searchDirs;
-    searchDirs.reserve(userDirs_.size() + systemDirs_.size());
-    searchDirs.insert(searchDirs.end(), userDirs_.begin(), userDirs_.end());
-    searchDirs.insert(searchDirs.end(), systemDirs_.begin(), systemDirs_.end());
 
     if (includeNext) {
         const std::string currentKey =
@@ -201,17 +219,17 @@ std::optional<std::filesystem::path> IncludeHandler::findPrecompiledHeader(
                 : canonicalKey(currentFile.parent_path().empty()
                                    ? std::filesystem::path(".")
                                    : currentFile.parent_path());
-        for (std::size_t i = 0; i < searchDirs.size(); ++i) {
+        for (std::size_t i = 0; i < searchDirs_.size(); ++i) {
             if (!currentKey.empty() &&
-                canonicalKey(searchDirs[i]) == currentKey) {
+                searchDirKeys_[i] == currentKey) {
                 startIndex = i + 1;
                 break;
             }
         }
     }
 
-    for (std::size_t i = startIndex; i < searchDirs.size(); ++i) {
-        if (auto found = checkDir(searchDirs[i])) {
+    for (std::size_t i = startIndex; i < searchDirs_.size(); ++i) {
+        if (auto found = checkDir(searchDirs_[i])) {
             return found;
         }
     }

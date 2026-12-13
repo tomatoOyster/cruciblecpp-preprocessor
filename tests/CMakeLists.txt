@@ -47,6 +47,10 @@ add_executable(gcc_profile_test test_gcc_profile_model.cpp)
 target_link_libraries(gcc_profile_test PRIVATE cpp_preproc)
 add_test(NAME gcc_profile COMMAND gcc_profile_test)
 
+add_executable(include_handler_test test_include_handler.cpp)
+target_link_libraries(include_handler_test PRIVATE cpp_preproc)
+add_test(NAME include_handler_cache COMMAND include_handler_test)
+
 add_compile_case(simple test_simple.cpp)
 add_compile_case(embed_base64 test_embed_base64.cpp)
 add_compile_case(include_comment test_include_comment.cpp)

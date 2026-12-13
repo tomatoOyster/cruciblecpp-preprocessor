@@ -156,6 +156,8 @@ GCC 配置统一由 `GccProfile` 描述：
 
 之后再次 include 该文件，只要 guard 宏已定义，就在读取和 tokenize 之前直接跳过整个文件，只保留依赖记录和 include 图边。带前置代码、guard 内 `#undef GUARD` 或 `#endif` 后仍有代码的文件不会被误判。
 
+include 路径解析还会缓存 canonical path、当前文件、搜索目录和成功解析结果，避免每次 `#include` 重复做 `weakly_canonical` / 目录扫描。基准和结果见 **[PERFORMANCE.md](PERFORMANCE.md)**。
+
 ### GUI 公告
 
 公告文件位于服务器：
@@ -365,7 +367,7 @@ CLI：
   - `#include_next`；
   - `__has_include(<...>)` / `__has_include("...")`；
   - include 深度限制；
-  - `#pragma once` 与 include guard 的语义处理（guard 不做额外缓存优化）；
+  - `#pragma once` 与 include guard 的语义处理，以及 guard 已定义时的整文件跳过；
   - `-MD/-MMD` + `-MF/-MT/-MQ` 生成 CMake/Ninja depfile；
   - 已用真实 libstdc++ 头（`<vector>`、`<string>`、`<iostream>`、`<filesystem>` 等）验证。
 - 特殊指令：
@@ -833,12 +835,12 @@ python tests\\realworld\\run_realworld.py `
 - 需要系统 `PATH` 中能找到 `g++.exe` / `gcc.exe` / `c++.exe`；找不到时标准库头无法自动解析，可手动传 `-isystem`。
 - 自动发现只支持 Windows；其他平台会退化为显式 `-I` / `-isystem`。
 - `-nostdinc` 关闭自动发现；显式路径仍然有效。
-- 硬编码 GCC 15.2 的 GCC 13/14/15 的 C++11 / C++14 / C++17 / C++20 宏 profile；C++23/C++26 会回退到 C++20 profile 并警告。
-- `__has_builtin` / `__has_attribute` / `__has_cpp_attribute` / `__has_feature` / `__has_extension` 的完整 GCC 15.2 表由 GCC 15.2 源码和实际编译器查询生成，见 `include/GccHasData.inc`；换 GCC 版本需用 `tools/generate_gcc_has_data.py` 重新生成。
+- `GccProfile` 运行时从 GCC 采集 C++11 到 C++26 的预定义宏；GCC 13/14/15 各自有静态 profile fallback，包含 C++23/C++26 数据。
+- `__has_builtin` / `__has_attribute` / `__has_cpp_attribute` / `__has_feature` / `__has_extension` 按 GCC 13/14/15 分别生成，见 `GccHasData*.inc`。
 - trigraph 默认保持 GCC 的 C++20 行为（不翻译）；传入 `-trigraphs` 时按 GCC 的 nine trigraph 序列翻译，并参与反斜杠换行拼接。
 - 不解析 GCC 二进制 PCH 格式；支持 `.gch` 的 ignore/warn/error/report 策略和外部 PCH artifact 缓存。`g++ -E` 本身不使用 PCH。
 - 未知 preprocessing directive 现在是 error；未知 `#pragma` 默认透传，`--strict` 时作为 error。
-- include guard 通过正常 `#ifndef` 语义处理，未做“检测 guard 后跳过整个文件”的性能优化。
+- include guard 已做“guard 宏已定义时跳过整个文件”的性能优化，并缓存 include canonical path 和成功解析结果。
 - 字符常量按 GCC 15.2 / Windows x64 实现：普通字符使用所选执行字符集，`wchar_t` 为 16 位。
 - 支持 `-finput-charset` / `-fexec-charset` 的常用值：`UTF-8`、`UTF-16`、`UTF-16LE/BE`、`GBK`/`CP936`、`CP1252`、`ISO-8859-1`、`ASCII`、`CP<n>`。`-fexec-charset` 影响 `#if` 字符常量；GCC `-E` 对普通字符串字面量保留源码拼写，CrucibleCpp 也保持一致，不在预处理阶段转码 `.i` 中的字符串。
 - 支持 `-funsigned-char` / `-fsigned-char`；`-funsigned-char` 同时定义 `__CHAR_UNSIGNED__`。

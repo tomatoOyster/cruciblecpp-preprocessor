@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -46,6 +47,11 @@ public:
 private:
     std::vector<std::filesystem::path> userDirs_;
     std::vector<std::filesystem::path> systemDirs_;
+    std::vector<std::filesystem::path> searchDirs_;
+    std::vector<std::string> searchDirKeys_;
+    std::vector<std::string> systemDirKeys_;
+    mutable std::unordered_map<std::string, std::string> canonicalCache_;
+    mutable std::unordered_map<std::string, std::filesystem::path> resolveCache_;
     std::unordered_set<std::string> onceFiles_;
 };
 
