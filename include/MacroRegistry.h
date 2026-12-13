@@ -13,6 +13,17 @@ namespace crucible {
 
 class DiagnosticSink;
 
+struct TransparentStringHash {
+    using is_transparent = void;
+
+    std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+    std::size_t operator()(const std::string& value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+};
+
 struct MacroDefinition {
     std::string name;
     bool functionLike = false;
@@ -30,15 +41,21 @@ public:
     bool undef(std::string_view name);
     const MacroDefinition* find(std::string_view name) const;
     bool contains(std::string_view name) const;
-    void markUsed(std::string_view name) { used_.insert(std::string(name)); }
+    void markUsed(std::string_view name) {
+        if (used_.find(name) == used_.end()) {
+            used_.emplace(name);
+        }
+    }
     bool isUsed(std::string_view name) const {
-        return used_.find(std::string(name)) != used_.end();
+        return used_.find(name) != used_.end();
     }
 
     void pushMacro(std::string_view name);
     void popMacro(std::string_view name, DiagnosticSink& diagnostics);
 
-    const std::unordered_map<std::string, MacroDefinition>& all() const {
+    const std::unordered_map<std::string, MacroDefinition, TransparentStringHash,
+                             std::equal_to<>>&
+    all() const {
         return macros_;
     }
 
@@ -46,10 +63,15 @@ public:
                                       const MacroDefinition& b);
 
 private:
-    std::unordered_map<std::string, MacroDefinition> macros_;
-    std::unordered_set<std::string> used_;
+    std::unordered_map<std::string, MacroDefinition, TransparentStringHash,
+                       std::equal_to<>>
+        macros_;
+    std::unordered_set<std::string, TransparentStringHash, std::equal_to<>>
+        used_;
     std::unordered_map<std::string,
-                       std::vector<std::optional<MacroDefinition>>> pushed_;
+                       std::vector<std::optional<MacroDefinition>>,
+                       TransparentStringHash, std::equal_to<>>
+        pushed_;
 };
 
 } // namespace crucible

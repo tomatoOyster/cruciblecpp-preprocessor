@@ -176,16 +176,21 @@ bool MacroRegistry::define(const MacroDefinition& definition,
 }
 
 bool MacroRegistry::undef(std::string_view name) {
-    return macros_.erase(std::string(name)) != 0;
+    const auto it = macros_.find(name);
+    if (it == macros_.end()) {
+        return false;
+    }
+    macros_.erase(it);
+    return true;
 }
 
 const MacroDefinition* MacroRegistry::find(std::string_view name) const {
-    const auto it = macros_.find(std::string(name));
+    const auto it = macros_.find(name);
     return it == macros_.end() ? nullptr : &it->second;
 }
 
 bool MacroRegistry::contains(std::string_view name) const {
-    return macros_.find(std::string(name)) != macros_.end();
+    return macros_.find(name) != macros_.end();
 }
 
 void MacroRegistry::pushMacro(std::string_view name) {
