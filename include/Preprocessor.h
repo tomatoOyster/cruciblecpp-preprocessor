@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -40,7 +41,7 @@ struct Diagnostic {
 
 class DiagnosticSink {
 public:
-    explicit DiagnosticSink(int maxErrors = 20);
+    explicit DiagnosticSink(int maxErrors, std::ostream& output);
 
     void setWarningsAsErrors(bool enabled) { warningsAsErrors_ = enabled; }
     void setMaxErrors(int max) { maxErrors_ = max; }
@@ -78,6 +79,7 @@ public:
     const std::vector<Diagnostic>& records() const { return records_; }
 
 private:
+    std::ostream& output_;
     int maxErrors_ = 20;
     int errorCount_ = 0;
     bool warningsAsErrors_ = false;
@@ -116,6 +118,7 @@ struct PreprocessorOptions {
     std::filesystem::path dependencyFile;
     std::string dependencyTarget;
     bool quoteDependencyTarget = false;
+    std::ostream* diagnosticOutput = nullptr;
 
     bool lineMarkers = true;
     bool keepComments = false;

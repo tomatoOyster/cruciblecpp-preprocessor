@@ -135,6 +135,25 @@ add_test(NAME compile_multi_c
 set_tests_properties(compile_multi_a compile_multi_b compile_multi_c
     PROPERTIES DEPENDS preprocess_multi)
 
+# The parallel path must produce usable output with deterministic diagnostics.
+set(MULTI_JOBS_A ${CMAKE_CURRENT_BINARY_DIR}/multi_jobs_a.i)
+set(MULTI_JOBS_B ${CMAKE_CURRENT_BINARY_DIR}/multi_jobs_b.i)
+set(MULTI_JOBS_C ${CMAKE_CURRENT_BINARY_DIR}/multi_jobs_c.i)
+add_test(NAME preprocess_multi_jobs
+    COMMAND ${PREPROCESSOR} ${TEST_PREPROCESSOR_ARGS} -P --jobs 2
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_simple.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_function_macro.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_conditional.cpp
+            -o ${MULTI_JOBS_A} ${MULTI_JOBS_B} ${MULTI_JOBS_C})
+add_test(NAME compile_multi_jobs_a
+    COMMAND ${TEST_COMPILER} ${TEST_COMPILE_FLAGS} ${MULTI_JOBS_A})
+add_test(NAME compile_multi_jobs_b
+    COMMAND ${TEST_COMPILER} ${TEST_COMPILE_FLAGS} ${MULTI_JOBS_B})
+add_test(NAME compile_multi_jobs_c
+    COMMAND ${TEST_COMPILER} ${TEST_COMPILE_FLAGS} ${MULTI_JOBS_C})
+set_tests_properties(compile_multi_jobs_a compile_multi_jobs_b
+    compile_multi_jobs_c PROPERTIES DEPENDS preprocess_multi_jobs)
+
 # Verify CMake/Ninja depfile generation for quoted and angled includes.
 set(DEPFILE_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/depfile.d)
 add_test(NAME preprocess_depfile

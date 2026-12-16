@@ -751,7 +751,8 @@ std::size_t expandedColumn(std::string_view line, std::size_t column) {
     return expanded;
 }
 
-void printSourceContext(const SourceLocation& loc, bool color) {
+void printSourceContext(std::ostream& output, const SourceLocation& loc,
+                        bool color) {
     if (!loc.valid() || !loc.file || loc.offset > loc.file->text.size()) {
         return;
     }
@@ -776,16 +777,17 @@ void printSourceContext(const SourceLocation& loc, bool color) {
     const std::string number = std::to_string(loc.line);
     const std::string gutter(number.size(), ' ');
     if (color) {
-        std::cerr << "\033[1;32m";
+        output << "\033[1;32m";
     }
-    std::cerr << number << " | " << expanded << '\n';
-    std::cerr << gutter << " | " << std::string(column, ' ') << "^\n";
+    output << number << " | " << expanded << '\n';
+    output << gutter << " | " << std::string(column, ' ') << "^\n";
     if (color) {
-        std::cerr << "\033[0m";
+        output << "\033[0m";
     }
 }
 
-void printIncludeTrace(const std::vector<IncludeFrame>& stack,
+void printIncludeTrace(std::ostream& output,
+                       const std::vector<IncludeFrame>& stack,
                        const SourceLocation& loc) {
     if (!loc.valid() || stack.size() < 2) {
         return;
@@ -793,19 +795,20 @@ void printIncludeTrace(const std::vector<IncludeFrame>& stack,
     for (std::size_t i = stack.size() - 1; i > 0; --i) {
         const IncludeFrame& child = stack[i];
         const IncludeFrame& parent = stack[i - 1];
-        std::cerr << (i == stack.size() - 1 ? "In file included from "
-                                            : "                 from ")
-                  << parent.path;
+        output << (i == stack.size() - 1 ? "In file included from "
+                                         : "                 from ")
+               << parent.path;
         if (child.line != 0) {
-            std::cerr << ':' << child.line;
+            output << ':' << child.line;
         }
-        std::cerr << (i == 1 ? ":" : ",") << '\n';
+        output << (i == 1 ? ":" : ",") << '\n';
     }
 }
 
 } // namespace
 
-DiagnosticSink::DiagnosticSink(int maxErrors) : maxErrors_(maxErrors) {
+DiagnosticSink::DiagnosticSink(int maxErrors, std::ostream& output)
+    : output_(output), maxErrors_(maxErrors) {
     // GCC keeps these preprocessor warnings off unless explicitly enabled.
     diagnosticState_["-Wundef"] = Severity::Note;
     diagnosticState_["-Wunused-macros"] = Severity::Note;
@@ -902,38 +905,38 @@ void DiagnosticSink::report(Severity severity, const SourceLocation& loc,
 
     records_.push_back(Diagnostic{severity, loc, message});
 
-    printIncludeTrace(includeStack_, loc);
+    printIncludeTrace(output_, includeStack_, loc);
 
     if (!loc.presumedFile.empty()) {
-        std::cerr << loc.presumedFile << ':' << loc.line << ':'
-                  << loc.column << ": ";
+        output_ << loc.presumedFile << ':' << loc.line << ':'
+                << loc.column << ": ";
     } else if (loc.valid() && loc.file) {
-        std::cerr << loc.file->displayPath << ':' << loc.line << ':'
-                  << loc.column << ": ";
+        output_ << loc.file->displayPath << ':' << loc.line << ':'
+                << loc.column << ": ";
     } else {
-        std::cerr << "<command line>: ";
+        output_ << "<command line>: ";
     }
 
     if (color_) {
-        std::cerr << severityColor(severity);
+        output_ << severityColor(severity);
     }
-    std::cerr << severityLabel(severity) << ':';
+    output_ << severityLabel(severity) << ':';
     if (color_) {
-        std::cerr << "\033[0m";
+        output_ << "\033[0m";
     }
-    std::cerr << ' ' << message;
+    output_ << ' ' << message;
     if (showOption_ && !option.empty()) {
         std::string shown = normalizeDiagnosticOption(option);
         if (wasWarning && severity == Severity::Error &&
             shown.rfind("-W", 0) == 0) {
             shown = "-Werror=" + shown.substr(2);
         }
-        std::cerr << " [" << shown << ']';
+        output_ << " [" << shown << ']';
     }
-    std::cerr << '\n';
+    output_ << '\n';
 
     if (showCaret_) {
-        printSourceContext(loc, color_);
+        printSourceContext(output_, loc, color_);
     }
 
     if (severity == Severity::Fatal) {
@@ -942,15 +945,17 @@ void DiagnosticSink::report(Severity severity, const SourceLocation& loc,
     if ((severity == Severity::Error || severity == Severity::Fatal) &&
         errorCount_ >= maxErrors_) {
         limitReached_ = true;
-        std::cerr << "fatal error: too many errors (" << errorCount_
-                  << "), stopping\n";
+        output_ << "fatal error: too many errors (" << errorCount_
+                << "), stopping\n";
         fatal_ = true;
     }
 }
 
 Preprocessor::Preprocessor(PreprocessorOptions options)
     : options_(std::move(options)),
-      diagnostics_(options_.maxErrors),
+      diagnostics_(options_.maxErrors,
+                   options_.diagnosticOutput ? *options_.diagnosticOutput
+                                             : std::cerr),
       macros_(std::make_unique<MacroRegistry>()),
       includes_(std::make_unique<IncludeHandler>(options_.includeDirs,
                                                  options_.systemDirs)),

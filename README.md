@@ -553,6 +553,7 @@ g++ -std=c++20 -fsyntax-only output\hello.i
 
 ```text
 -o, --output <file...>       输出文件；单文件可省略，多文件必须按输入顺序给出
+-j, --jobs <n>               并行处理多输入文件（默认 1；诊断仍按输入顺序输出）
 -I, --include-dir <dir>      用户头文件目录（可重复）
 -isystem <dir>               系统头文件目录（可重复；优先于自动发现）
 -nostdinc                    关闭 PATH 中 GCC 的自动 include 发现
@@ -562,7 +563,7 @@ g++ -std=c++20 -fsyntax-only output\hello.i
 -include <file>              强制包含文件（可重复）
 -P, --no-line-markers        不输出行标记
 -C, --keep-comments          保留注释
--std=<c++11|c++14|c++17|c++20>     选择对应 profile（默认 c++20）
+-std=<c++11|c++14|c++17|c++20|c++23|c++26>  选择对应 profile（默认 c++20）
 -finput-charset=<name>       源文件字符集（默认 UTF-8）
 -fexec-charset=<name>        执行字符集，影响 #if 字符常量（默认 UTF-8）
 -funsigned-char              普通 char 按无符号处理
@@ -640,6 +641,16 @@ g++ -std=c++20 -fsyntax-only output\hello.i
 ```
 
 输入与输出数量必须一致；`-MD` depfile 目前只支持单输入。
+
+多输入场景可以并行处理：
+
+```powershell
+.\build\cruciblecpp-preprocessor.exe -P --jobs 4 `
+    main.cpp iii.cpp yingt.cpp `
+    -o main.i iii.i yingt.i
+```
+
+`--jobs 1` 是默认顺序模式。并行模式下每个输入维护独立宏状态和诊断缓冲，主线程按输入顺序输出诊断；`--verbose` 会强制回退到顺序模式，避免进度输出交错。
 
 `-D` / `-U` 按出现顺序应用。例如：
 

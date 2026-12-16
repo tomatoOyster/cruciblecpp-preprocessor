@@ -63,3 +63,20 @@ median wall time, byte-identical output):
 The gain is modest, but there is no regression and the change removes
 unnecessary allocations from a very hot lookup path. Full CTest (74/74) and
 real-project tests on GCC 13.1, 14.3 and 15.2 passed after the change.
+
+## 3. Multi-input parallel processing
+
+The CLI now accepts `--jobs N` (default `1`) and processes independent input
+files concurrently. Diagnostics are captured per file and replayed in input
+order, so parallel and sequential modes produce the same stderr ordering.
+
+Measurement: 8 independent copies of the fmt workload, same machine, 5
+interleaved runs, byte-identical outputs.
+
+| workload | sequential | `--jobs 4` | speedup |
+|---|---:|---:|---:|
+| 8 × fmt | 19.260 s | 7.560 s | **2.55x** |
+
+`--jobs` is opt-in; single-input and default invocations keep the original
+sequential behavior. `--verbose` forces sequential mode to avoid interleaved
+discovery/progress output.

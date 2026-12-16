@@ -8,8 +8,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <deque>
 #include <filesystem>
+#include <future>
 #include <iostream>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -185,6 +189,7 @@ void printUsage(std::ostream& out) {
            "  --embed-dir <dir>            Add a #embed search directory (repeatable)\n"
            "  --gcc-version=13|14|15       Select the target GCC major version\n"
            "  --gcc <g++.exe>              Select a specific target compiler\n"
+           "  -j, --jobs <n>               Process up to n inputs in parallel\n"
            "  -nostdinc                    Do not auto-discover GCC include directories\n"
            "  --no-gcc-includes            Same as -nostdinc\n"
            "  --print-gcc-includes         Print discovered GCC include paths and exit\n"
@@ -282,6 +287,7 @@ int main(int argc, char** argv) {
     std::vector<std::filesystem::path> outputs;
     std::string requestedGccVersion;
     std::filesystem::path requestedGccPath;
+    int jobs = 1;
     bool colorSpecified = false;
     const std::vector<std::string> arguments = collectArguments(argc, argv);
 
@@ -331,6 +337,18 @@ int main(int argc, char** argv) {
                     outputs.push_back(pathFromUtf8(arguments[++i]));
                 }
             }
+            continue;
+        }
+        if (arg == "-j" || arg == "--jobs") {
+            const std::string value = nextValue(arg.c_str());
+            char* end = nullptr;
+            const long parsed = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || !end || *end != '\0' || parsed < 1 ||
+                parsed > 256) {
+                std::cerr << "error: --jobs expects 1..256\n";
+                return 2;
+            }
+            jobs = static_cast<int>(parsed);
             continue;
         }
         if (arg == "-I" || arg == "--include-dir") {
@@ -828,9 +846,15 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    int result = 0;
-    for (std::size_t index = 0; index < inputs.size(); ++index) {
-        crucible::PreprocessorOptions fileOptions = options;
+    if (jobs > 1 && options.verbose) {
+        std::cerr << "warning: --jobs is ignored with --verbose\n";
+        jobs = 1;
+    }
+
+    auto prepareOptions = [&](std::size_t index,
+                              crucible::PreprocessorOptions& fileOptions)
+        -> bool {
+        fileOptions = options;
         fileOptions.input = inputs[index];
         fileOptions.output = outputs[index];
         if (fileOptions.output == std::filesystem::path("-")) {
@@ -838,13 +862,70 @@ int main(int argc, char** argv) {
         }
         if (fileOptions.output.empty() && inputs.size() > 1) {
             std::cerr << "error: empty output path for multi-file mode\n";
-            return 2;
+            return false;
         }
-        crucible::Preprocessor preprocessor(std::move(fileOptions));
-        const int code = preprocessor.run();
-        if (code != 0 && result == 0) {
-            result = code;
+        return true;
+    };
+
+    if (jobs <= 1 || inputs.size() <= 1) {
+        int result = 0;
+        for (std::size_t index = 0; index < inputs.size(); ++index) {
+            crucible::PreprocessorOptions fileOptions;
+            if (!prepareOptions(index, fileOptions)) {
+                return 2;
+            }
+            crucible::Preprocessor preprocessor(std::move(fileOptions));
+            const int code = preprocessor.run();
+            if (code != 0 && result == 0) {
+                result = code;
+            }
         }
+        return result;
+    }
+
+    struct RunResult {
+        std::size_t index = 0;
+        int code = 0;
+        std::string diagnostics;
+    };
+
+    std::deque<std::future<RunResult>> active;
+    std::size_t next = 0;
+    std::size_t completed = 0;
+    int result = 0;
+
+    auto launch = [&](std::size_t index) {
+        crucible::PreprocessorOptions fileOptions;
+        if (!prepareOptions(index, fileOptions)) {
+            return false;
+        }
+        auto stream = std::make_shared<std::ostringstream>();
+        fileOptions.diagnosticOutput = stream.get();
+        active.push_back(std::async(
+            std::launch::async,
+            [fileOptions = std::move(fileOptions), stream, index]() mutable {
+                crucible::Preprocessor preprocessor(std::move(fileOptions));
+                const int code = preprocessor.run();
+                return RunResult{index, code, stream->str()};
+            }));
+        return true;
+    };
+
+    while (completed < inputs.size()) {
+        while (active.size() < static_cast<std::size_t>(jobs) &&
+               next < inputs.size()) {
+            if (!launch(next)) {
+                return 2;
+            }
+            ++next;
+        }
+        RunResult runResult = active.front().get();
+        active.pop_front();
+        std::cerr << runResult.diagnostics;
+        if (runResult.code != 0 && result == 0) {
+            result = runResult.code;
+        }
+        ++completed;
     }
     return result;
 }
